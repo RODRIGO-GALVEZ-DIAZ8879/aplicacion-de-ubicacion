@@ -1,0 +1,1707 @@
+<!DOCTYPE html>
+<html lang="es" class="overflow-x-hidden">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>CrediCampo Pro | Verificación y Geolocalización</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Leaflet CSS & JS para Mini-Mapas Interactivos -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- SheetJS para Exportación Nativa a Excel (.xlsx) -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <!-- JSZip para descargar todas las evidencias en una carpeta ZIP -->
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            overflow-x: hidden;
+            padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+        }
+
+        @media (min-width: 768px) {
+            body {
+                padding-bottom: 2.5rem;
+            }
+        }
+
+        /* Estilos personalizados para impresión / exportación a PDF */
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+
+            #print-area,
+            #print-area * {
+                visibility: visible;
+            }
+
+            #print-area {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                background: white !important;
+                color: black !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                box-shadow: none !important;
+            }
+
+            .no-print {
+                display: none !important;
+            }
+
+            .page-break {
+                page-break-before: always;
+            }
+        }
+
+        /* Scrollbar sutil */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+
+<body class="bg-slate-50 text-slate-800 antialiased">
+
+    <!-- Notificación Toast Flotante -->
+    <div id="toast-container"
+        class="fixed top-3 right-3 left-3 md:left-auto md:w-96 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Barra Superior de Navegación (Desktop & Mobile Header) -->
+    <header class="bg-slate-900 text-white sticky top-0 z-40 shadow-md no-print">
+        <div class="max-w-7xl mx-auto px-3 sm:px-4 h-14 sm:h-16 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="bg-blue-600 p-2 rounded-xl shadow-inner shrink-0">
+                    <i data-lucide="shield-check" class="w-5 h-5 sm:w-6 sm:h-6 text-white"></i>
+                </div>
+                <div class="min-w-0">
+                    <h1 class="font-bold text-base sm:text-lg leading-tight tracking-tight truncate">CrediCampo <span
+                            class="text-blue-400">Pro</span></h1>
+                    <p class="text-[11px] text-slate-400 hidden sm:block truncate">Verificación Crediticia & Cobranza en
+                        Campo</p>
+                </div>
+            </div>
+
+            <!-- Navegación Desktop -->
+            <nav class="hidden md:flex items-center gap-2 bg-slate-800 p-1 rounded-xl shrink-0">
+                <button type="button" onclick="switchView('dashboard')" id="nav-desk-dashboard"
+                    class="px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 bg-blue-600 text-white">
+                    <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+                    Panel Administrativo
+                </button>
+                <button type="button" onclick="prepareNewRegistration()" id="nav-desk-register"
+                    class="px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 text-slate-300 hover:text-white">
+                    <i data-lucide="user-plus" class="w-4 h-4"></i>
+                    Nuevo Registro en Campo
+                </button>
+            </nav>
+
+            <!-- Indicador de Almacenamiento Local -->
+            <div
+                class="flex items-center gap-2 text-xs bg-slate-800 px-2.5 sm:px-3 py-1.5 rounded-full border border-slate-700 shrink-0">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span id="storage-indicator" class="text-slate-300 font-medium whitespace-nowrap">0 Reg.</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- CONTENIDO PRINCIPAL -->
+    <main class="max-w-7xl mx-auto px-3 sm:px-4 pt-4 sm:pt-6">
+
+        <!-- ==========================================
+             VISTA 1: DASHBOARD ADMINISTRATIVO
+        =========================================== -->
+        <section id="view-dashboard" class="space-y-4 sm:space-y-6">
+            <!-- Encabezado y KPIs -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+                <div>
+                    <h2 class="text-xl sm:text-2xl font-bold text-slate-900">Expedientes por IDCliente</h2>
+                    <p class="text-xs sm:text-sm text-slate-500">Gestiona evidencias fotográficas, GPS en tiempo real y
+                        exporta a Excel.</p>
+                </div>
+                <div class="grid grid-cols-2 sm:flex items-center gap-2 sm:gap-2.5">
+                    <button type="button" onclick="exportToExcel()"
+                        class="bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-semibold px-3 sm:px-4 py-3 sm:py-3.5 rounded-2xl shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 transition text-xs sm:text-sm min-h-[48px]">
+                        <i data-lucide="file-spreadsheet" class="w-4 h-4 sm:w-5 sm:h-5 shrink-0"></i>
+                        <span>Exportar Excel</span>
+                    </button>
+                    <button type="button" onclick="prepareNewRegistration()"
+                        class="bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-semibold px-3 sm:px-5 py-3 sm:py-3.5 rounded-2xl shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2 transition text-xs sm:text-sm min-h-[48px]">
+                        <i data-lucide="plus-circle" class="w-4 h-4 sm:w-5 sm:h-5 shrink-0"></i>
+                        <span>Nuevo Registro</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Tarjetas de Resumen (KPIs) -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+                <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+                    <div class="flex items-center justify-between text-slate-500 mb-1">
+                        <span class="text-[11px] sm:text-xs font-semibold uppercase tracking-wider">Total
+                            Clientes</span>
+                        <i data-lucide="users" class="w-4 h-4 text-blue-600 shrink-0"></i>
+                    </div>
+                    <p id="kpi-total" class="text-2xl sm:text-3xl font-extrabold text-slate-900">0</p>
+                </div>
+                <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+                    <div class="flex items-center justify-between text-slate-500 mb-1">
+                        <span class="text-[11px] sm:text-xs font-semibold uppercase tracking-wider">Verificados</span>
+                        <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+                    </div>
+                    <p id="kpi-complete" class="text-2xl sm:text-3xl font-extrabold text-emerald-600">0</p>
+                </div>
+                <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+                    <div class="flex items-center justify-between text-slate-500 mb-1">
+                        <span class="text-[11px] sm:text-xs font-semibold uppercase tracking-wider">Incompletos</span>
+                        <i data-lucide="alert-circle" class="w-4 h-4 text-amber-500 shrink-0"></i>
+                    </div>
+                    <p id="kpi-incomplete" class="text-2xl sm:text-3xl font-extrabold text-amber-500">0</p>
+                </div>
+                <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+                    <div class="flex items-center justify-between text-slate-500 mb-1">
+                        <span class="text-[11px] sm:text-xs font-semibold uppercase tracking-wider">Puntos GPS</span>
+                        <i data-lucide="map-pin" class="w-4 h-4 text-indigo-600 shrink-0"></i>
+                    </div>
+                    <p id="kpi-gps" class="text-2xl sm:text-3xl font-extrabold text-indigo-600">0</p>
+                </div>
+            </div>
+
+            <!-- Barra de Búsqueda y Filtros -->
+            <div class="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
+                <!-- Acceso Directo por IDCLIENTE para cambio rápido -->
+                <div
+                    class="bg-blue-50/90 border border-blue-200 p-3 rounded-xl flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5">
+                    <div
+                        class="flex items-center gap-2 text-blue-900 text-xs font-extrabold uppercase tracking-wider shrink-0">
+                        <i data-lucide="zap" class="w-4 h-4 text-blue-600 shrink-0"></i>
+                        <span>Cambio Rápido por IDCLIENTE:</span>
+                    </div>
+                    <div class="flex flex-col sm:flex-row flex-1 gap-2">
+                        <input type="text" id="quick-id-input" list="idcliente-datalist"
+                            placeholder="Escribe o elige IDCLIENTE..."
+                            class="w-full sm:flex-1 px-3.5 py-3 bg-white border border-blue-200 rounded-xl text-sm font-mono font-bold uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <datalist id="idcliente-datalist"></datalist>
+                        <button type="button" onclick="openQuickUpdateByIdCliente()"
+                            class="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-bold px-4 py-3 rounded-xl shadow-sm transition shrink-0 flex items-center justify-center gap-1.5 min-h-[44px]">
+                            <i data-lucide="map-pin" class="w-4 h-4 shrink-0"></i>
+                            <span>Gestionar / Cambiar</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-2.5 sm:gap-3">
+                    <div class="relative flex-1">
+                        <i data-lucide="search"
+                            class="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                        <input type="text" id="search-input" oninput="renderDashboard()"
+                            placeholder="Filtrar lista por IDCLIENTE..."
+                            class="w-full pl-11 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
+                    </div>
+                    <div class="flex gap-2">
+                        <select id="filter-status" onchange="renderDashboard()"
+                            class="flex-1 sm:w-48 px-3 sm:px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <option value="all">Todos los estados</option>
+                            <option value="complete">Solo Completos</option>
+                            <option value="incomplete">Solo Incompletos</option>
+                        </select>
+                        <button type="button" onclick="loadDemoData()" title="Cargar cliente de ejemplo"
+                            class="px-3.5 sm:px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-medium transition flex items-center justify-center gap-1.5 shrink-0">
+                            <i data-lucide="sparkles" class="w-4 h-4 text-blue-600"></i>
+                            <span>Demo</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Lista / Grid de Clientes -->
+            <div id="clients-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4"></div>
+
+            <!-- Estado Vacío -->
+            <div id="empty-state"
+                class="hidden bg-white rounded-3xl border border-dashed border-slate-300 p-10 text-center max-w-lg mx-auto my-8">
+                <div
+                    class="w-16 h-16 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                    <i data-lucide="folder-open" class="w-8 h-8"></i>
+                </div>
+                <h3 class="text-lg font-bold text-slate-900 mb-1">Aún no hay clientes registrados</h3>
+                <p class="text-sm text-slate-500 mb-6">Comienza registrando un cliente en campo con su documentación
+                    fotográfica y coordenadas GPS.</p>
+                <div class="flex flex-col sm:flex-row gap-3 justify-center">
+                    <button type="button" onclick="prepareNewRegistration()"
+                        class="bg-blue-600 text-white font-semibold px-5 py-3 rounded-xl shadow hover:bg-blue-700 transition">
+                        Iniciar Primer Registro
+                    </button>
+                    <button type="button" onclick="loadDemoData()"
+                        class="bg-slate-100 text-slate-700 font-semibold px-5 py-3 rounded-xl hover:bg-slate-200 transition">
+                        Cargar Ejemplo de Prueba
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==========================================
+             VISTA 2: FORMULARIO DE REGISTRO EN CAMPO
+        =========================================== -->
+        <section id="view-register" class="hidden max-w-3xl mx-auto space-y-6">
+            <div
+                class="flex items-center justify-between bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+                <div class="flex items-center gap-3">
+                    <button type="button" onclick="switchView('dashboard')"
+                        class="p-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl text-slate-700 transition">
+                        <i data-lucide="arrow-left" class="w-5 h-5"></i>
+                    </button>
+                    <div>
+                        <h2 id="form-title" class="text-lg sm:text-xl font-bold text-slate-900">Nuevo Registro de Campo
+                        </h2>
+                        <p class="text-xs text-slate-500">Compresión automática activa para ahorro de datos</p>
+                    </div>
+                </div>
+                <span id="form-progress-badge"
+                    class="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+                    En progreso
+                </span>
+            </div>
+
+            <form id="client-form" onsubmit="saveClient(event)" class="space-y-6">
+                <input type="hidden" id="record-internal-id">
+
+                <!-- MÓDULO 1: IDENTIFICACIÓN POR IDCLIENTE -->
+                <div class="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-4">
+                    <div class="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+                        <div
+                            class="w-8 h-8 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-sm">
+                            1</div>
+                        <div>
+                            <h3 class="font-bold text-slate-900">Identificación del Cliente</h3>
+                            <p class="text-xs text-slate-500">Ingresa el código único asignado para vincular fotos y GPS
+                            </p>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">IDCLIENTE
+                            *</label>
+                        <div class="relative">
+                            <i data-lucide="hash"
+                                class="w-5 h-5 text-blue-600 absolute left-4 top-1/2 -translate-y-1/2"></i>
+                            <input type="text" id="field-idcliente" list="idcliente-datalist"
+                                oninput="handleIdClienteInput()" required placeholder="Ej. CLI-2026-0084"
+                                class="w-full pl-12 pr-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl text-lg font-mono font-bold uppercase tracking-wide text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
+                        </div>
+                        <div id="existing-client-banner"
+                            class="hidden mt-2.5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 text-xs text-emerald-900">
+                                <i data-lucide="check-circle-2" class="w-4 h-4 shrink-0 text-emerald-600"></i>
+                                <span>Expediente vinculado automáticamente al <strong>IDCLIENTE</strong>. Cambia solo la
+                                    ubicación o foto que necesites y guarda.</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- MÓDULO 2: CAPTURA FOTOGRÁFICA -->
+                <div class="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-6">
+                    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                        <div class="flex items-center gap-2.5">
+                            <div
+                                class="w-8 h-8 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-sm">
+                                2</div>
+                            <div>
+                                <h3 class="font-bold text-slate-900">Evidencia Fotográfica</h3>
+                                <p class="text-xs text-slate-500">Toca cada botón para abrir la cámara o galería</p>
+                            </div>
+                        </div>
+                        <span
+                            class="text-[11px] font-semibold bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-lg border border-emerald-200">Auto-compresión</span>
+                    </div>
+
+                    <div class="space-y-3">
+                        <h4
+                            class="text-xs font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
+                            <i data-lucide="user-check" class="w-4 h-4"></i> Identidad del Cliente
+                        </h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3" id="photo-group-identity"></div>
+                    </div>
+
+                    <div class="space-y-3 pt-2 border-t border-slate-100">
+                        <h4
+                            class="text-xs font-extrabold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
+                            <i data-lucide="home" class="w-4 h-4"></i> Verificación de Domicilio
+                        </h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3" id="photo-group-home"></div>
+                    </div>
+
+                    <div class="space-y-3 pt-2 border-t border-slate-100">
+                        <h4
+                            class="text-xs font-extrabold uppercase tracking-wider text-emerald-700 flex items-center gap-1.5">
+                            <i data-lucide="store" class="w-4 h-4"></i> Negocio / Local de Trabajo
+                        </h4>
+                        <div class="grid grid-cols-1 gap-3" id="photo-group-business-single"></div>
+
+                        <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-3">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                    <p class="font-bold text-sm text-slate-800">Foto interior / productos o mercadería
+                                    </p>
+                                    <p class="text-xs text-slate-500">Puedes capturar o subir múltiples fotos del
+                                        inventario</p>
+                                </div>
+                                <label
+                                    class="cursor-pointer bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold text-sm px-4 py-3 rounded-xl shadow-sm flex items-center justify-center gap-2 transition shrink-0">
+                                    <i data-lucide="camera" class="w-5 h-5"></i>
+                                    <span>Agregar Fotos</span>
+                                    <input type="file" accept="image/*" capture="environment" multiple class="hidden"
+                                        onchange="handleMultiPhotoUpload(event)">
+                                </label>
+                            </div>
+                            <div id="multi-photo-preview" class="grid grid-cols-3 sm:grid-cols-4 gap-2.5 empty:hidden">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- MÓDULO 3: GEOLOCALIZACIÓN GPS EN TIEMPO REAL -->
+                <div class="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-5">
+                    <div class="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+                        <div
+                            class="w-8 h-8 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-sm">
+                            3</div>
+                        <div>
+                            <h3 class="font-bold text-slate-900">Geolocalización GPS en Tiempo Real</h3>
+                            <p class="text-xs text-slate-500">Captura las coordenadas exactas estando en el lugar</p>
+                        </div>
+                    </div>
+
+                    <div id="gps-permission-helper"
+                        class="hidden p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1">
+                        <p class="font-bold flex items-center gap-1.5">
+                            <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0"></i>
+                            <span>Ubicación bloqueada o sin permiso</span>
+                        </p>
+                        <p id="gps-permission-helper-text">Revisa los permisos de Ubicación del sitio en tu navegador y
+                            la ubicación del dispositivo.</p>
+                        <p class="text-[11px] text-amber-900/80 pt-1">Consejo: para usar GPS y cámara con total
+                            libertad, abre el archivo publicado en un enlace <strong>https://</strong> (por ejemplo en
+                            GitHub Pages o Netlify).</p>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <!-- GPS 1: Domicilio -->
+                        <div
+                            class="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex flex-col justify-between space-y-3">
+                            <div>
+                                <div class="flex items-center justify-between mb-1">
+                                    <span class="text-xs font-extrabold uppercase tracking-wider text-indigo-700">Punto
+                                        1: Vivienda</span>
+                                    <span id="gps-home-badge"
+                                        class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">Sin
+                                        capturar</span>
+                                </div>
+                                <p class="text-xs text-slate-500 mb-3">Ubicación exacta del domicilio del cliente.</p>
+
+                                <button type="button" onclick="captureGPS('home')" id="btn-gps-home"
+                                    class="w-full bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-bold py-4 px-4 rounded-2xl shadow-md shadow-indigo-600/20 flex items-center justify-center gap-2.5 transition">
+                                    <i data-lucide="navigation" class="w-5 h-5"></i>
+                                    <span>Capturar ubicación de Domicilio</span>
+                                </button>
+                            </div>
+
+                            <div id="gps-home-result" class="hidden space-y-2.5 pt-2">
+                                <div id="map-home"
+                                    class="h-36 w-full rounded-xl overflow-hidden border border-slate-300 z-10"></div>
+                                <div
+                                    class="flex items-center justify-between bg-white p-2.5 rounded-xl border border-slate-200 text-xs">
+                                    <div>
+                                        <p class="font-mono font-bold text-slate-800" id="gps-home-coords">0.000000,
+                                            0.000000</p>
+                                        <p class="text-[11px] text-slate-400" id="gps-home-acc">Precisión: -- m</p>
+                                    </div>
+                                    <a id="gps-home-link" href="#" target="_blank" rel="noopener noreferrer"
+                                        class="bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold px-3 py-2 rounded-lg flex items-center gap-1 transition">
+                                        <span>Google Maps</span>
+                                        <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- GPS 2: Local / Punto de Cobranza -->
+                        <div
+                            class="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex flex-col justify-between space-y-3">
+                            <div>
+                                <div class="flex items-center justify-between mb-1">
+                                    <span class="text-xs font-extrabold uppercase tracking-wider text-emerald-700">Punto
+                                        2: Cobranza</span>
+                                    <span id="gps-business-badge"
+                                        class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">Sin
+                                        capturar</span>
+                                </div>
+                                <p class="text-xs text-slate-500 mb-3">Local comercial o punto habitual de cobro.</p>
+
+                                <button type="button" onclick="captureGPS('business')" id="btn-gps-business"
+                                    class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold py-4 px-4 rounded-2xl shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2.5 transition">
+                                    <i data-lucide="map-pin" class="w-5 h-5"></i>
+                                    <span>Capturar ubicación de Local / Cobranza</span>
+                                </button>
+                            </div>
+
+                            <div id="gps-business-result" class="hidden space-y-2.5 pt-2">
+                                <div id="map-business"
+                                    class="h-36 w-full rounded-xl overflow-hidden border border-slate-300 z-10"></div>
+                                <div
+                                    class="flex items-center justify-between bg-white p-2.5 rounded-xl border border-slate-200 text-xs">
+                                    <div>
+                                        <p class="font-mono font-bold text-slate-800" id="gps-business-coords">0.000000,
+                                            0.000000</p>
+                                        <p class="text-[11px] text-slate-400" id="gps-business-acc">Precisión: -- m</p>
+                                    </div>
+                                    <a id="gps-business-link" href="#" target="_blank" rel="noopener noreferrer"
+                                        class="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-semibold px-3 py-2 rounded-lg flex items-center gap-1 transition">
+                                        <span>Google Maps</span>
+                                        <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Botones de Acción Final del Formulario -->
+                <div class="flex flex-col sm:flex-row gap-3 pt-2">
+                    <button type="button" onclick="switchView('dashboard')"
+                        class="w-full sm:w-1/3 py-4 px-6 rounded-2xl bg-white border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 transition">
+                        Cancelar
+                    </button>
+                    <button type="submit"
+                        class="w-full sm:w-2/3 py-4 px-6 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-extrabold text-base shadow-xl shadow-blue-600/25 flex items-center justify-center gap-2 transition">
+                        <i data-lucide="save" class="w-5 h-5"></i>
+                        <span>Guardar Expediente del Cliente</span>
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <!-- ==========================================
+             VISTA 3: FICHA DE DETALLE E IMPRESIÓN PDF
+        =========================================== -->
+        <section id="view-detail" class="hidden max-w-4xl mx-auto space-y-5">
+            <div
+                class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3 no-print">
+                <button type="button" onclick="switchView('dashboard')"
+                    class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl text-slate-700 font-semibold text-sm flex items-center gap-2 transition">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i>
+                    <span>Volver al Panel</span>
+                </button>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" id="detail-export-photos-btn"
+                        onclick="downloadClientPhotos(currentDetailClientId)"
+                        class="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl font-semibold text-sm flex items-center gap-2 transition">
+                        <i data-lucide="folder-down" class="w-4 h-4"></i>
+                        <span>Guardar fotos</span>
+                    </button>
+                    <button type="button" id="detail-edit-btn"
+                        class="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl font-semibold text-sm flex items-center gap-2 transition">
+                        <i data-lucide="edit-3" class="w-4 h-4"></i>
+                        <span>Editar</span>
+                    </button>
+                    <button type="button" onclick="window.print()"
+                        class="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-semibold text-sm shadow flex items-center gap-2 transition">
+                        <i data-lucide="printer" class="w-4 h-4"></i>
+                        <span>Descargar / Imprimir PDF</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="print-area" class="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-6">
+                <div
+                    class="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-slate-900 pb-4 gap-4">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span
+                                class="bg-slate-900 text-white text-xs font-extrabold px-2.5 py-1 rounded uppercase tracking-wider">Ficha
+                                Oficial</span>
+                            <span id="detail-status-badge"
+                                class="text-xs font-bold px-2.5 py-1 rounded-full">Completo</span>
+                        </div>
+                        <h1 class="text-2xl sm:text-3xl font-mono font-extrabold text-slate-900 mt-2"
+                            id="detail-idcliente">IDCLIENTE</h1>
+                        <p class="text-sm text-slate-500">Expediente de Evidencia Fotográfica y Geolocalización GPS</p>
+                    </div>
+                    <div class="sm:text-right text-xs text-slate-500 space-y-1">
+                        <p class="font-bold text-slate-800 text-sm">Código: <span id="detail-idcliente-sub"
+                                class="font-mono">--</span></p>
+                        <p>Fecha Registro: <span id="detail-date" class="font-semibold text-slate-700">--</span></p>
+                    </div>
+                </div>
+
+                <div class="space-y-2">
+                    <h3 class="text-sm font-extrabold uppercase tracking-wider text-slate-800 flex items-center gap-2">
+                        <i data-lucide="map-pinned" class="w-4 h-4 text-blue-600"></i> Ubicaciones Geolocalizadas (GPS)
+                    </h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="detail-gps-container"></div>
+                </div>
+
+                <div class="space-y-4 pt-2">
+                    <h3
+                        class="text-sm font-extrabold uppercase tracking-wider text-slate-800 flex items-center gap-2 border-b border-slate-200 pb-2">
+                        <i data-lucide="images" class="w-4 h-4 text-blue-600"></i> Respaldo Fotográfico Verificado
+                    </h3>
+                    <div id="detail-photos-container" class="space-y-6"></div>
+                </div>
+
+                <div
+                    class="hidden print:grid grid-cols-2 gap-12 pt-16 mt-8 border-t border-slate-200 text-center text-xs text-slate-600">
+                    <div>
+                        <div class="border-t border-slate-400 w-48 mx-auto pt-2 font-semibold">Firma del Analista de
+                            Campo</div>
+                    </div>
+                    <div>
+                        <div class="border-t border-slate-400 w-48 mx-auto pt-2 font-semibold">Firma / Huella del
+                            Cliente</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Barra de Navegación Inferior Móvil -->
+    <nav
+        class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 px-4 py-2 flex justify-around items-center z-40 shadow-[0_-4px_12px_rgba(0,0,0,0.05)] no-print">
+        <button type="button" onclick="switchView('dashboard')" id="nav-mob-dashboard"
+            class="flex flex-col items-center gap-1 py-1 px-4 rounded-xl text-blue-600 font-bold">
+            <i data-lucide="layout-dashboard" class="w-6 h-6"></i>
+            <span class="text-[11px]">Clientes</span>
+        </button>
+        <button type="button" onclick="prepareNewRegistration()" id="nav-mob-register"
+            class="flex items-center gap-2 bg-blue-600 text-white font-bold px-6 py-3 rounded-2xl shadow-lg shadow-blue-600/30 active:scale-95 transition">
+            <i data-lucide="plus-circle" class="w-5 h-5"></i>
+            <span class="text-sm">Nuevo Registro</span>
+        </button>
+    </nav>
+
+    <!-- Modal Visor de Imagen en Pantalla Completa -->
+    <div id="image-modal" onclick="closeImageModal()"
+        class="hidden fixed inset-0 bg-slate-950/90 z-50 flex items-center justify-center p-4 backdrop-blur-sm no-print">
+        <button type="button" onclick="closeImageModal()"
+            class="absolute top-4 right-4 bg-white/10 hover:bg-white/20 text-white p-3 rounded-full">
+            <i data-lucide="x" class="w-6 h-6"></i>
+        </button>
+        <div class="max-w-3xl max-h-[85vh] flex flex-col items-center" onclick="event.stopPropagation()">
+            <img id="modal-img" src="" alt="Vista ampliada"
+                class="max-h-[75vh] w-auto rounded-2xl shadow-2xl object-contain">
+            <p id="modal-caption" class="text-white font-semibold text-sm mt-3 bg-white/10 px-4 py-1.5 rounded-full">
+            </p>
+        </div>
+    </div>
+
+    <script>
+        // Configuración de campos fotográficos individuales
+        const SINGLE_PHOTO_FIELDS = [
+            { key: 'selfie', group: 'identity', label: 'Foto del rostro del cliente', sub: 'Selfie / retrato frontal', capture: 'user', icon: 'smile' },
+            { key: 'dni_front', group: 'identity', label: 'Foto DNI - Cara frontal', sub: 'Documento legible', capture: 'environment', icon: 'credit-card' },
+            { key: 'dni_back', group: 'identity', label: 'Foto DNI - Cara posterior', sub: 'Huella y dirección', capture: 'environment', icon: 'credit-card' },
+            { key: 'house_facade', group: 'home', label: 'Foto fachada de la casa', sub: 'Frontis completo visible', capture: 'environment', icon: 'home' },
+            { key: 'house_meter', group: 'home', label: 'Foto número de suministro', sub: 'O numeración de casa', capture: 'environment', icon: 'hash' },
+            { key: 'utility_bill', group: 'home', label: 'Foto recibo de servicio', sub: 'Agua o Luz reciente', capture: 'environment', icon: 'file-text' },
+            { key: 'business_facade', group: 'business', label: 'Foto fachada del local', sub: 'Letrero y frontis del negocio', capture: 'environment', icon: 'store' }
+        ];
+
+        const STORAGE_KEY = 'credicampo_clients_v1';
+
+        let currentFormState = {
+            photos: {},
+            multiPhotos: [],
+            gpsHome: null,
+            gpsBusiness: null,
+            gpsHistory: []
+        };
+
+        let leafletMaps = {
+            home: null,
+            business: null
+        };
+        let currentDetailClientId = null;
+
+        document.addEventListener('DOMContentLoaded', () => {
+            renderPhotoCaptureCards();
+            renderDashboard();
+            lucide.createIcons();
+        });
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const colors = {
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-rose-600 text-white',
+                warning: 'bg-amber-500 text-slate-950',
+                info: 'bg-slate-900 text-white'
+            };
+            const icons = {
+                success: 'check-circle',
+                error: 'alert-triangle',
+                warning: 'alert-circle',
+                info: 'info'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `${colors[type]} px-4 py-3.5 rounded-2xl shadow-xl flex items-center gap-3 text-sm font-semibold transform transition-all duration-300 translate-y-0 opacity-100 pointer-events-auto`;
+            toast.innerHTML = `
+                <i data-lucide="${icons[type]}" class="w-5 h-5 shrink-0"></i>
+                <span class="flex-1">${message}</span>
+            `;
+            container.appendChild(toast);
+            lucide.createIcons();
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        function switchView(viewName) {
+            ['dashboard', 'register', 'detail'].forEach(v => {
+                document.getElementById(`view-${v}`).classList.add('hidden');
+            });
+            document.getElementById(`view-${viewName}`).classList.remove('hidden');
+
+            const deskDash = document.getElementById('nav-desk-dashboard');
+            const deskReg = document.getElementById('nav-desk-register');
+            if (viewName === 'register') {
+                deskReg.className = 'px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 bg-blue-600 text-white';
+                deskDash.className = 'px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 text-slate-300 hover:text-white';
+            } else {
+                deskDash.className = 'px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 bg-blue-600 text-white';
+                deskReg.className = 'px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 text-slate-300 hover:text-white';
+            }
+
+            if (viewName === 'register') {
+                ['home', 'business'].forEach(key => {
+                    if (leafletMaps[key]) {
+                        setTimeout(() => leafletMaps[key].invalidateSize(), 150);
+                    }
+                });
+            }
+
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            lucide.createIcons();
+        }
+
+        function getClients() {
+            try {
+                const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
+                return Array.isArray(raw) ? raw : [];
+            } catch (e) {
+                console.error('Error leyendo LocalStorage:', e);
+                return [];
+            }
+        }
+
+        function saveClientsToStorage(clients) {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(clients));
+                return true;
+            } catch (e) {
+                showToast('Memoria llena: Elimina registros antiguos o reduce fotos.', 'error');
+                return false;
+            }
+        }
+
+        function isClientComplete(client) {
+            const hasBasic = Boolean(client.idCliente && client.idCliente.trim().length > 0);
+            const requiredPhotos = ['selfie', 'dni_front', 'dni_back', 'house_facade', 'house_meter', 'utility_bill', 'business_facade'];
+            const hasAllPhotos = requiredPhotos.every(key => Boolean(client.photos && client.photos[key]));
+            const hasMulti = client.multiPhotos && client.multiPhotos.length > 0;
+            const hasGPS = Boolean(client.gpsHome && client.gpsBusiness);
+            return hasBasic && hasAllPhotos && hasMulti && hasGPS;
+        }
+
+        function compressImage(file, maxWidth = 900, quality = 0.68) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.readAsDataURL(file);
+                reader.onload = (event) => {
+                    const img = new Image();
+                    img.src = event.target.result;
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        let width = img.width;
+                        let height = img.height;
+
+                        if (width > maxWidth) {
+                            height = Math.round((height * maxWidth) / width);
+                            width = maxWidth;
+                        }
+
+                        canvas.width = width;
+                        canvas.height = height;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, width, height);
+
+                        resolve(canvas.toDataURL('image/jpeg', quality));
+                    };
+                    img.onerror = (err) => reject(err);
+                };
+                reader.onerror = (err) => reject(err);
+            });
+        }
+
+        function renderPhotoCaptureCards() {
+            const groups = {
+                identity: document.getElementById('photo-group-identity'),
+                home: document.getElementById('photo-group-home'),
+                business: document.getElementById('photo-group-business-single')
+            };
+
+            Object.values(groups).forEach(el => el.innerHTML = '');
+
+            SINGLE_PHOTO_FIELDS.forEach(field => {
+                const photoData = currentFormState.photos[field.key];
+                const container = groups[field.group];
+
+                const card = document.createElement('div');
+                card.className = `rounded-2xl border transition overflow-hidden flex flex-col justify-between ${photoData ? 'bg-emerald-50/40 border-emerald-300' : 'bg-slate-50 border-slate-200 hover:border-blue-400'
+                    }`;
+
+                if (photoData) {
+                    card.innerHTML = `
+                        <div class="relative aspect-[4/3] bg-slate-900 group">
+                            <img src="${photoData}" alt="${field.label}" onclick="openImageModal('${photoData}', '${field.label}')" class="w-full h-full object-cover cursor-pointer">
+                            <span class="absolute top-2 left-2 bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow flex items-center gap-1">
+                                <i data-lucide="check" class="w-3 h-3"></i> Capturada
+                            </span>
+                        </div>
+                        <div class="p-3 flex items-center justify-between gap-2 bg-white">
+                            <div class="min-w-0">
+                                <p class="text-xs font-bold text-slate-800 truncate">${field.label}</p>
+                            </div>
+                            <label class="cursor-pointer shrink-0 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition">
+                                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                                <span>Retomar</span>
+                                <input type="file" accept="image/*" capture="${field.capture}" class="hidden" onchange="handleSinglePhotoUpload(event, '${field.key}')">
+                            </label>
+                        </div>
+                    `;
+                } else {
+                    card.innerHTML = `
+                        <label class="cursor-pointer p-4 flex flex-col items-center justify-center text-center h-full min-h-[140px] active:bg-blue-50 transition">
+                            <div class="w-12 h-12 rounded-2xl bg-white shadow-sm border border-slate-200 text-blue-600 flex items-center justify-center mb-2.5">
+                                <i data-lucide="camera" class="w-6 h-6"></i>
+                            </div>
+                            <span class="text-xs font-bold text-slate-800 leading-snug">${field.label}</span>
+                            <span class="text-[11px] text-slate-400 mt-0.5">${field.sub}</span>
+                            <span class="mt-3 text-[11px] font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-full">Tocar para cámara</span>
+                            <input type="file" accept="image/*" capture="${field.capture}" class="hidden" onchange="handleSinglePhotoUpload(event, '${field.key}')">
+                        </label>
+                    `;
+                }
+
+                container.appendChild(card);
+            });
+
+            renderMultiPhotoPreview();
+            updateFormProgressBadge();
+            lucide.createIcons();
+        }
+
+        async function handleSinglePhotoUpload(event, key) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            try {
+                showToast('Optimizando fotografía...', 'info');
+                const compressed = await compressImage(file);
+                currentFormState.photos[key] = compressed;
+                renderPhotoCaptureCards();
+                showToast('Foto guardada y comprimida', 'success');
+            } catch (err) {
+                console.error(err);
+                showToast('No se pudo procesar la imagen', 'error');
+            }
+            event.target.value = '';
+        }
+
+        async function handleMultiPhotoUpload(event) {
+            const files = Array.from(event.target.files);
+            if (!files.length) return;
+
+            try {
+                showToast(`Procesando ${files.length} foto(s)...`, 'info');
+                for (const file of files) {
+                    const compressed = await compressImage(file);
+                    currentFormState.multiPhotos.push(compressed);
+                }
+                renderMultiPhotoPreview();
+                updateFormProgressBadge();
+                showToast('Fotos del negocio agregadas', 'success');
+            } catch (err) {
+                console.error(err);
+                showToast('Error al procesar las fotos', 'error');
+            }
+            event.target.value = '';
+        }
+
+        function removeMultiPhoto(index) {
+            currentFormState.multiPhotos.splice(index, 1);
+            renderMultiPhotoPreview();
+            updateFormProgressBadge();
+        }
+
+        function renderMultiPhotoPreview() {
+            const container = document.getElementById('multi-photo-preview');
+            container.innerHTML = '';
+
+            currentFormState.multiPhotos.forEach((src, idx) => {
+                const item = document.createElement('div');
+                item.className = 'relative aspect-square rounded-xl overflow-hidden border border-slate-300 bg-slate-900';
+                item.innerHTML = `
+                    <img src="${src}" onclick="openImageModal('${src}', 'Interior / Mercadería #${idx + 1}')" class="w-full h-full object-cover cursor-pointer">
+                    <button type="button" onclick="removeMultiPhoto(${idx})" class="absolute top-1.5 right-1.5 bg-rose-600 text-white p-1.5 rounded-lg shadow hover:bg-rose-700">
+                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                    </button>
+                `;
+                container.appendChild(item);
+            });
+            lucide.createIcons();
+        }
+
+        function setGPSHelperMessage(message) {
+            const helper = document.getElementById('gps-permission-helper');
+            const textEl = document.getElementById('gps-permission-helper-text');
+            if (!helper || !textEl) return;
+            if (!message) {
+                helper.classList.add('hidden');
+                return;
+            }
+            textEl.textContent = message;
+            helper.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function captureGPS(target) {
+            setGPSHelperMessage('');
+            if (!('geolocation' in navigator)) {
+                showToast('Este navegador no admite la geolocalización.', 'error');
+                return;
+            }
+            if (!window.isSecureContext && location.protocol !== 'file:') {
+                const msg = 'La ubicación GPS requiere una conexión segura (HTTPS). Si estás en vista previa o HTTP, ábrela en HTTPS.';
+                setGPSHelperMessage(msg);
+                showToast(msg, 'warning');
+                return;
+            }
+
+            const btn = document.getElementById(`btn-gps-${target}`);
+            const originalHTML = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = `<i data-lucide="loader-2" class="w-5 h-5 animate-spin"></i><span>Obteniendo satélites GPS...</span>`;
+            lucide.createIcons();
+
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    setGPSHelperMessage('');
+                    const coords = {
+                        lat: Number(position.coords.latitude.toFixed(6)),
+                        lng: Number(position.coords.longitude.toFixed(6)),
+                        accuracy: Math.round(position.coords.accuracy),
+                        timestamp: new Date().toLocaleString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                    };
+
+                    if (target === 'home') {
+                        if (currentFormState.gpsHome) {
+                            currentFormState.gpsHistory.unshift({
+                                type: 'Domicilio',
+                                ...currentFormState.gpsHome,
+                                replacedAt: coords.timestamp
+                            });
+                        }
+                        currentFormState.gpsHome = coords;
+                    } else {
+                        if (currentFormState.gpsBusiness) {
+                            currentFormState.gpsHistory.unshift({
+                                type: 'Local / Cobranza',
+                                ...currentFormState.gpsBusiness,
+                                replacedAt: coords.timestamp
+                            });
+                        }
+                        currentFormState.gpsBusiness = coords;
+                    }
+
+                    renderGPSUI(target, coords);
+                    updateFormProgressBadge();
+                    btn.disabled = false;
+                    btn.innerHTML = `<i data-lucide="refresh-cw" class="w-5 h-5"></i><span>Actualizar ubicación GPS</span>`;
+                    lucide.createIcons();
+                    showToast(`Ubicación capturada (Precisión: ${coords.accuracy}m)`, 'success');
+                },
+                (error) => {
+                    const details = {
+                        code: error && typeof error.code === 'number' ? error.code : null,
+                        message: error && error.message ? error.message : 'Sin detalle del navegador',
+                        isSecureContext: Boolean(window.isSecureContext),
+                        protocol: window.location ? window.location.protocol : ''
+                    };
+                    console.warn('Error GPS:', details);
+                    btn.disabled = false;
+                    btn.innerHTML = originalHTML;
+                    lucide.createIcons();
+
+                    let msg = 'No se pudo obtener la ubicación GPS.';
+                    if (details.code === 1) {
+                        msg = 'Permiso denegado: toca el ícono de ajustes junto a la dirección del navegador, permite Ubicación y activa el GPS del teléfono.';
+                    } else if (details.code === 2) {
+                        msg = 'Señal no disponible: activa la Ubicación en tu dispositivo o prueba en un lugar más abierto.';
+                    } else if (details.code === 3) {
+                        msg = 'Tiempo agotado buscando GPS: intenta nuevamente al aire libre.';
+                    } else if (!details.isSecureContext && details.protocol !== 'file:') {
+                        msg = 'Ubicación bloqueada en contexto no seguro: abre la aplicación en HTTPS o habilita el permiso de ubicación en la vista previa.';
+                    }
+                    setGPSHelperMessage(msg);
+                    showToast(msg, 'error');
+                },
+                {
+                    enableHighAccuracy: true,
+                    timeout: 15000,
+                    maximumAge: 0
+                }
+            );
+        }
+
+        function renderGPSUI(target, coords) {
+            const resultBox = document.getElementById(`gps-${target}-result`);
+            const badge = document.getElementById(`gps-${target}-badge`);
+            const coordsText = document.getElementById(`gps-${target}-coords`);
+            const accText = document.getElementById(`gps-${target}-acc`);
+            const link = document.getElementById(`gps-${target}-link`);
+
+            if (!coords) {
+                if (leafletMaps[target]) {
+                    leafletMaps[target].remove();
+                    leafletMaps[target] = null;
+                }
+                resultBox.classList.add('hidden');
+                badge.textContent = 'Sin capturar';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600';
+                return;
+            }
+
+            resultBox.classList.remove('hidden');
+            badge.textContent = 'GPS Verificado';
+            badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+
+            coordsText.textContent = `${coords.lat}, ${coords.lng}`;
+            accText.textContent = `Precisión: ±${coords.accuracy} metros`;
+            link.href = `https://www.google.com/maps?q=${coords.lat},${coords.lng}`;
+
+            const mapId = `map-${target}`;
+            setTimeout(() => {
+                if (leafletMaps[target]) {
+                    leafletMaps[target].remove();
+                    leafletMaps[target] = null;
+                }
+                const mapEl = document.getElementById(mapId);
+                if (!mapEl || typeof L === 'undefined') return;
+                try {
+                    const map = L.map(mapId, { zoomControl: false, attributionControl: false }).setView([coords.lat, coords.lng], 16);
+                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+                    L.marker([coords.lat, coords.lng]).addTo(map);
+                    leafletMaps[target] = map;
+                    setTimeout(() => map.invalidateSize(), 150);
+                } catch (err) {
+                    console.warn('No se pudo inicializar el mini-mapa:', err);
+                }
+            }, 120);
+        }
+
+        function updateFormProgressBadge() {
+            const badge = document.getElementById('form-progress-badge');
+            if (!badge) return;
+
+            const idVal = document.getElementById('field-idcliente').value.trim();
+            const tempClient = {
+                idCliente: idVal,
+                photos: currentFormState.photos,
+                multiPhotos: currentFormState.multiPhotos,
+                gpsHome: currentFormState.gpsHome,
+                gpsBusiness: currentFormState.gpsBusiness
+            };
+
+            if (isClientComplete(tempClient)) {
+                badge.textContent = 'Expediente Completo';
+                badge.className = 'px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800';
+            } else {
+                const photoCount = Object.keys(currentFormState.photos).length + currentFormState.multiPhotos.length;
+                const gpsCount = (currentFormState.gpsHome ? 1 : 0) + (currentFormState.gpsBusiness ? 1 : 0);
+                badge.textContent = `${photoCount} fotos • ${gpsCount}/2 GPS`;
+                badge.className = 'px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800';
+            }
+        }
+
+        function handleIdClienteInput() {
+            const val = document.getElementById('field-idcliente').value.trim().toUpperCase();
+            const internalId = document.getElementById('record-internal-id').value;
+            const banner = document.getElementById('existing-client-banner');
+
+            if (!val) {
+                banner.classList.add('hidden');
+                updateFormProgressBadge();
+                return;
+            }
+
+            const existing = getClients().find(c => (c.idCliente || '').toUpperCase() === val);
+            if (existing && existing.id !== internalId) {
+                document.getElementById('record-internal-id').value = existing.id;
+                document.getElementById('form-title').textContent = `Actualizar: ${existing.idCliente}`;
+                currentFormState = {
+                    photos: { ...(existing.photos || {}) },
+                    multiPhotos: [...(existing.multiPhotos || [])],
+                    gpsHome: existing.gpsHome ? { ...existing.gpsHome } : null,
+                    gpsBusiness: existing.gpsBusiness ? { ...existing.gpsBusiness } : null,
+                    gpsHistory: [...(existing.gpsHistory || [])]
+                };
+                renderPhotoCaptureCards();
+                renderGPSUI('home', currentFormState.gpsHome);
+                renderGPSUI('business', currentFormState.gpsBusiness);
+                banner.classList.remove('hidden');
+                showToast(`Datos actuales de ${val} cargados`, 'info');
+            } else if (!existing && internalId) {
+                document.getElementById('record-internal-id').value = '';
+                document.getElementById('form-title').textContent = 'Nuevo Registro de Campo';
+                banner.classList.add('hidden');
+            }
+
+            updateFormProgressBadge();
+        }
+
+        function openQuickUpdateByIdCliente() {
+            const input = document.getElementById('quick-id-input');
+            const code = input.value.trim().toUpperCase();
+            if (!code) {
+                showToast('Ingresa o selecciona un IDCLIENTE', 'warning');
+                input.focus();
+                return;
+            }
+
+            const existing = getClients().find(c => (c.idCliente || '').toUpperCase() === code);
+            if (existing) {
+                input.value = '';
+                openClientDetail(existing.id);
+                showToast(`Ficha de ${code} abierta para cambios`, 'info');
+            } else {
+                input.value = '';
+                prepareNewRegistration();
+                document.getElementById('field-idcliente').value = code;
+                updateFormProgressBadge();
+                showToast(`Nuevo expediente iniciado para ${code}`, 'info');
+            }
+        }
+
+        function prepareNewRegistration() {
+            document.getElementById('client-form').reset();
+            document.getElementById('record-internal-id').value = '';
+            document.getElementById('form-title').textContent = 'Nuevo Registro de Campo';
+            document.getElementById('existing-client-banner').classList.add('hidden');
+            setGPSHelperMessage('');
+
+            currentFormState = {
+                photos: {},
+                multiPhotos: [],
+                gpsHome: null,
+                gpsBusiness: null,
+                gpsHistory: []
+            };
+
+            renderPhotoCaptureCards();
+            renderGPSUI('home', null);
+            renderGPSUI('business', null);
+            switchView('register');
+        }
+
+        function editClient(id) {
+            const clients = getClients();
+            const client = clients.find(c => c.id === id);
+            if (!client) return;
+
+            document.getElementById('record-internal-id').value = client.id;
+            document.getElementById('form-title').textContent = `Actualizar: ${client.idCliente}`;
+            document.getElementById('field-idcliente').value = client.idCliente || '';
+            document.getElementById('existing-client-banner').classList.add('hidden');
+            setGPSHelperMessage('');
+
+            currentFormState = {
+                photos: { ...(client.photos || {}) },
+                multiPhotos: [...(client.multiPhotos || [])],
+                gpsHome: client.gpsHome ? { ...client.gpsHome } : null,
+                gpsBusiness: client.gpsBusiness ? { ...client.gpsBusiness } : null,
+                gpsHistory: [...(client.gpsHistory || [])]
+            };
+
+            renderPhotoCaptureCards();
+            renderGPSUI('home', currentFormState.gpsHome);
+            renderGPSUI('business', currentFormState.gpsBusiness);
+            switchView('register');
+        }
+
+        function saveClient(event) {
+            event.preventDefault();
+
+            const idClienteVal = document.getElementById('field-idcliente').value.trim().toUpperCase();
+            if (!idClienteVal) {
+                showToast('Ingresa un IDCLIENTE válido', 'warning');
+                return;
+            }
+
+            const clients = getClients();
+            const existingByCode = clients.find(c => (c.idCliente || '').toUpperCase() === idClienteVal);
+            const id = document.getElementById('record-internal-id').value || (existingByCode ? existingByCode.id : 'REG-' + Date.now());
+
+            const clientObj = {
+                id,
+                idCliente: idClienteVal,
+                photos: currentFormState.photos,
+                multiPhotos: currentFormState.multiPhotos,
+                gpsHome: currentFormState.gpsHome,
+                gpsBusiness: currentFormState.gpsBusiness,
+                gpsHistory: currentFormState.gpsHistory || [],
+                updatedAt: new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+            };
+
+            const existingIndex = clients.findIndex(c => c.id === id || (c.idCliente || '').toUpperCase() === idClienteVal);
+
+            if (existingIndex >= 0) {
+                clients[existingIndex] = clientObj;
+            } else {
+                clients.unshift(clientObj);
+            }
+
+            if (saveClientsToStorage(clients)) {
+                showToast(`Expediente ${idClienteVal} actualizado correctamente`, 'success');
+                renderDashboard();
+                switchView('dashboard');
+            }
+        }
+
+        function deleteClient(id, event) {
+            event.stopPropagation();
+            const clients = getClients().filter(c => c.id !== id);
+            saveClientsToStorage(clients);
+            renderDashboard();
+            showToast('Registro eliminado', 'info');
+        }
+
+        function renderDashboard() {
+            const clients = getClients();
+            const search = document.getElementById('search-input').value.toLowerCase().trim();
+            const filter = document.getElementById('filter-status').value;
+
+            let completeCount = 0;
+            let gpsCount = 0;
+            clients.forEach(c => {
+                if (isClientComplete(c)) completeCount++;
+                if (c.gpsHome) gpsCount++;
+                if (c.gpsBusiness) gpsCount++;
+            });
+
+            document.getElementById('kpi-total').textContent = clients.length;
+            document.getElementById('kpi-complete').textContent = completeCount;
+            document.getElementById('kpi-incomplete').textContent = clients.length - completeCount;
+            document.getElementById('kpi-gps').textContent = gpsCount;
+            document.getElementById('storage-indicator').textContent = `${clients.length} Reg.`;
+
+            const datalist = document.getElementById('idcliente-datalist');
+            if (datalist) {
+                datalist.innerHTML = clients.map(c => `<option value="${c.idCliente}">`).join('');
+            }
+
+            const filtered = clients.filter(c => {
+                const code = (c.idCliente || '').toLowerCase();
+                const matchesSearch = code.includes(search);
+                const complete = isClientComplete(c);
+                if (filter === 'complete') return matchesSearch && complete;
+                if (filter === 'incomplete') return matchesSearch && !complete;
+                return matchesSearch;
+            });
+
+            const grid = document.getElementById('clients-grid');
+            const emptyState = document.getElementById('empty-state');
+            grid.innerHTML = '';
+
+            if (filtered.length === 0) {
+                emptyState.classList.remove('hidden');
+                const title = emptyState.querySelector('h3');
+                const description = emptyState.querySelector('p');
+                if (clients.length) {
+                    title.textContent = 'No se encontraron coincidencias';
+                    description.textContent = 'Prueba con otro IDCLIENTE o cambia el filtro de estado.';
+                } else {
+                    title.textContent = 'Aún no hay clientes registrados';
+                    description.textContent = 'Comienza registrando un cliente en campo con su documentación fotográfica y coordenadas GPS.';
+                }
+                return;
+            }
+            emptyState.classList.add('hidden');
+
+            filtered.forEach(client => {
+                const complete = isClientComplete(client);
+                const photoCount = Object.keys(client.photos || {}).length + (client.multiPhotos ? client.multiPhotos.length : 0);
+                const avatar = (client.photos && client.photos.selfie) || null;
+
+                const card = document.createElement('div');
+                card.onclick = () => openClientDetail(client.id);
+                card.className = 'bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm hover:shadow-md hover:border-blue-300 transition cursor-pointer flex flex-col justify-between gap-4';
+
+                card.innerHTML = `
+                    <div class="flex items-start gap-3.5">
+                        ${avatar
+                        ? `<img src="${avatar}" class="w-14 h-14 rounded-2xl object-cover border border-slate-200 shrink-0">`
+                        : `<div class="w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center shrink-0"><i data-lucide="user" class="w-7 h-7"></i></div>`
+                    }
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full ${complete ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+                                    ${complete ? 'Completo' : 'Incompleto'}
+                                </span>
+                                <button type="button" onclick="deleteClient('${client.id}', event)" title="Eliminar" class="text-slate-400 hover:text-rose-600 p-1 rounded-lg transition">
+                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                            <h3 class="font-mono font-extrabold text-slate-900 text-lg truncate mt-1">${client.idCliente}</h3>
+                            <p class="text-xs text-slate-400">Actualizado: ${client.updatedAt || 'Hoy'}</p>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
+                        <div class="flex items-center gap-3 text-slate-500 font-medium">
+                            <span class="flex items-center gap-1"><i data-lucide="camera" class="w-3.5 h-3.5 text-blue-600"></i> ${photoCount} fotos</span>
+                            <span class="flex items-center gap-1"><i data-lucide="navigation" class="w-3.5 h-3.5 text-emerald-600"></i> ${(client.gpsHome ? 1 : 0) + (client.gpsBusiness ? 1 : 0)}/2 GPS</span>
+                        </div>
+                        <span class="text-blue-600 font-bold flex items-center gap-1">
+                            Ver Ficha <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                        </span>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+
+            lucide.createIcons();
+        }
+
+        function openClientDetail(id) {
+            const client = getClients().find(c => c.id === id);
+            if (!client) return;
+            currentDetailClientId = id;
+
+            const complete = isClientComplete(client);
+            const badge = document.getElementById('detail-status-badge');
+            badge.textContent = complete ? 'Expediente Completo' : 'Expediente Incompleto';
+            badge.className = `text-xs font-bold px-2.5 py-1 rounded-full ${complete ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`;
+
+            document.getElementById('detail-idcliente').textContent = client.idCliente;
+            document.getElementById('detail-idcliente-sub').textContent = client.idCliente;
+            document.getElementById('detail-date').textContent = client.updatedAt || '--';
+
+            document.getElementById('detail-edit-btn').onclick = () => editClient(client.id);
+
+            const gpsContainer = document.getElementById('detail-gps-container');
+            gpsContainer.innerHTML = `
+                ${renderDetailGPSCard('Ubicación de Domicilio', client.gpsHome, 'indigo', client.id, 'home')}
+                ${renderDetailGPSCard('Ubicación Local / Punto de Cobranza', client.gpsBusiness, 'emerald', client.id, 'business')}
+            `;
+            if (client.gpsHistory && client.gpsHistory.length > 0) {
+                const historyItems = client.gpsHistory.slice(0, 4).map(h => `
+                    <div class="flex items-center justify-between text-[11px] text-slate-500 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/70">
+                        <span><strong>${h.type}:</strong> <span class="font-mono">${h.lat}, ${h.lng}</span></span>
+                        <span>Reemplazado: ${h.replacedAt || h.timestamp || ''}</span>
+                    </div>
+                `).join('');
+                gpsContainer.innerHTML += `
+                    <div class="sm:col-span-2 pt-2 space-y-1.5 no-print">
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Historial reciente de cambios GPS (${client.gpsHistory.length})</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${historyItems}</div>
+                    </div>
+                `;
+            }
+
+            const photosContainer = document.getElementById('detail-photos-container');
+            photosContainer.innerHTML = '';
+
+            const categories = [
+                { id: 'identity', title: '1. Identidad del Cliente' },
+                { id: 'home', title: '2. Verificación de Domicilio' },
+                { id: 'business', title: '3. Negocio / Local de Trabajo' }
+            ];
+
+            categories.forEach(cat => {
+                const fields = SINGLE_PHOTO_FIELDS.filter(f => f.group === cat.id);
+                const section = document.createElement('div');
+                section.className = 'space-y-2.5';
+
+                let cardsHTML = fields.map(f => {
+                    const img = client.photos && client.photos[f.key];
+                    if (!img) {
+                        return `
+                            <div class="border border-dashed border-slate-300 rounded-2xl p-4 flex flex-col items-center justify-center text-center bg-slate-50 h-48">
+                                <i data-lucide="image-off" class="w-6 h-6 text-slate-300 mb-1"></i>
+                                <p class="text-xs font-bold text-slate-500">${f.label}</p>
+                                <label class="mt-2 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg transition no-print">
+                                    + Subir Foto
+                                    <input type="file" accept="image/*" capture="${f.capture}" class="hidden" onchange="quickUpdateClientPhoto('${client.id}', '${f.key}', event)">
+                                </label>
+                            </div>
+                        `;
+                    }
+                    return `
+                        <div class="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 flex flex-col">
+                            <img src="${img}" onclick="openImageModal('${img}', '${f.label}')" class="w-full h-40 object-cover cursor-pointer">
+                            <div class="p-2.5 bg-white border-t border-slate-100 flex items-center justify-between gap-1.5">
+                                <p class="text-xs font-bold text-slate-800 truncate">${f.label}</p>
+                                <label title="Cambiar esta fotografía" class="cursor-pointer shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 transition no-print">
+                                    <i data-lucide="refresh-cw" class="w-3 h-3 text-blue-600"></i>
+                                    <span>Cambiar</span>
+                                    <input type="file" accept="image/*" capture="${f.capture}" class="hidden" onchange="quickUpdateClientPhoto('${client.id}', '${f.key}', event)">
+                                </label>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                if (cat.id === 'business' && client.multiPhotos && client.multiPhotos.length > 0) {
+                    cardsHTML += client.multiPhotos.map((src, i) => `
+                        <div class="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 flex flex-col">
+                            <img src="${src}" onclick="openImageModal('${src}', 'Interior / Mercadería #${i + 1}')" class="w-full h-44 object-cover cursor-pointer">
+                            <div class="p-2.5 bg-white border-t border-slate-100">
+                                <p class="text-xs font-bold text-slate-800">Interior / Mercadería #${i + 1}</p>
+                            </div>
+                        </div>
+                    `).join('');
+                }
+
+                section.innerHTML = `
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">${cat.title}</h4>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">${cardsHTML}</div>
+                `;
+                photosContainer.appendChild(section);
+            });
+
+            switchView('detail');
+        }
+
+        async function quickUpdateClientPhoto(clientId, photoKey, event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            try {
+                showToast('Actualizando fotografía...', 'info');
+                const compressed = await compressImage(file);
+                const clients = getClients();
+                const idx = clients.findIndex(c => c.id === clientId);
+                if (idx === -1) return;
+
+                if (!clients[idx].photos) clients[idx].photos = {};
+                clients[idx].photos[photoKey] = compressed;
+                clients[idx].updatedAt = new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+                if (saveClientsToStorage(clients)) {
+                    renderDashboard();
+                    openClientDetail(clientId);
+                    showToast(`Foto actualizada para ${clients[idx].idCliente}`, 'success');
+                }
+            } catch (err) {
+                console.error(err);
+                showToast('Error al actualizar la fotografía', 'error');
+            }
+            event.target.value = '';
+        }
+
+        function renderDetailGPSCard(title, gps, color, clientId, target) {
+            const btnColors = color === 'indigo'
+                ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                : 'bg-emerald-600 hover:bg-emerald-700 text-white';
+
+            if (!gps) {
+                return `
+                    <div class="p-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <p class="text-xs font-bold text-slate-600">${title}</p>
+                            <p class="text-xs text-slate-400 mt-0.5">Coordenadas no capturadas</p>
+                        </div>
+                        <button type="button" onclick="quickUpdateClientGPS('${clientId}', '${target}', this)" class="${btnColors} px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition shrink-0 no-print">
+                            <i data-lucide="navigation" class="w-4 h-4"></i>
+                            <span>Capturar GPS Aquí</span>
+                        </button>
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="p-4 rounded-2xl border border-slate-200 bg-white flex flex-col justify-between gap-3">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                            <p class="text-xs font-extrabold text-slate-800">${title}</p>
+                            <p class="text-xs font-mono text-slate-600 mt-0.5 break-all">Lat: ${gps.lat}, Lng: ${gps.lng}</p>
+                            <p class="text-[11px] text-slate-400">Precisión: ±${gps.accuracy}m ${gps.timestamp ? '• ' + gps.timestamp : ''}</p>
+                        </div>
+                    </div>
+                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                        <a href="https://www.google.com/maps?q=${gps.lat},${gps.lng}" target="_blank" rel="noopener noreferrer" class="${btnColors} flex-1 px-3.5 py-3 sm:py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition min-h-[42px]">
+                            <i data-lucide="map-pin" class="w-4 h-4 shrink-0"></i>
+                            <span>Abrir Google Maps</span>
+                        </a>
+                        <button type="button" onclick="quickUpdateClientGPS('${clientId}', '${target}', this)" title="Reemplazar con tu ubicación GPS actual" class="bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-800 border border-slate-200 px-3.5 py-3 sm:py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition no-print min-h-[42px]">
+                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-blue-600 shrink-0"></i>
+                            <span>Cambiar GPS</span>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function quickUpdateClientGPS(clientId, target, btnEl) {
+            if (!('geolocation' in navigator)) {
+                showToast('Tu dispositivo no soporta GPS', 'error');
+                return;
+            }
+            if (!window.isSecureContext && location.protocol !== 'file:') {
+                showToast('La ubicación GPS requiere una conexión segura (HTTPS).', 'warning');
+                return;
+            }
+
+            const originalHTML = btnEl.innerHTML;
+            btnEl.disabled = true;
+            btnEl.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>Ubicando...</span>`;
+            lucide.createIcons();
+
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    const clients = getClients();
+                    const idx = clients.findIndex(c => c.id === clientId);
+                    if (idx === -1) return;
+
+                    const nowStr = new Date().toLocaleString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+                    const newCoords = {
+                        lat: Number(position.coords.latitude.toFixed(6)),
+                        lng: Number(position.coords.longitude.toFixed(6)),
+                        accuracy: Math.round(position.coords.accuracy),
+                        timestamp: nowStr
+                    };
+
+                    if (!clients[idx].gpsHistory) clients[idx].gpsHistory = [];
+
+                    if (target === 'home') {
+                        if (clients[idx].gpsHome) {
+                            clients[idx].gpsHistory.unshift({ type: 'Domicilio', ...clients[idx].gpsHome, replacedAt: nowStr });
+                        }
+                        clients[idx].gpsHome = newCoords;
+                    } else {
+                        if (clients[idx].gpsBusiness) {
+                            clients[idx].gpsHistory.unshift({ type: 'Local / Cobranza', ...clients[idx].gpsBusiness, replacedAt: nowStr });
+                        }
+                        clients[idx].gpsBusiness = newCoords;
+                    }
+
+                    clients[idx].updatedAt = new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+                    saveClientsToStorage(clients);
+                    renderDashboard();
+                    openClientDetail(clientId);
+                    showToast(`Ubicación actualizada para ${clients[idx].idCliente} (±${newCoords.accuracy}m)`, 'success');
+                },
+                (error) => {
+                    console.warn('Error GPS detalle:', { code: error && error.code, message: error && error.message });
+                    btnEl.disabled = false;
+                    btnEl.innerHTML = originalHTML;
+                    lucide.createIcons();
+                    showToast('No se pudo obtener la ubicación. Revisa los permisos de Ubicación del navegador y del dispositivo.', 'error');
+                },
+                { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+            );
+        }
+
+        async function downloadClientPhotos(clientId) {
+            const client = getClients().find(c => c.id === clientId);
+            if (!client) { showToast('No se encontró el expediente', 'error'); return; }
+            const photoEntries = [];
+            const labels = { selfie: '01_Rostro_Cliente', dni_front: '02_DNI_Frontal', dni_back: '03_DNI_Posterior', house_facade: '04_Fachada_Domicilio', house_meter: '05_Suministro_o_Numero', utility_bill: '06_Recibo_Servicio', business_facade: '07_Fachada_Local' };
+            Object.entries(client.photos || {}).forEach(([key, data]) => { if (data) photoEntries.push([`${labels[key] || key}.jpg`, data]); });
+            (client.multiPhotos || []).forEach((data, i) => photoEntries.push([`08_Interior_Mercaderia_${String(i + 1).padStart(2, '0')}.jpg`, data]));
+            if (!photoEntries.length) { showToast('Este expediente no contiene fotografías', 'warning'); return; }
+            if (typeof JSZip === 'undefined') { showToast('No se pudo cargar el compresor ZIP. Verifica tu conexión.', 'error'); return; }
+            try {
+                showToast('Preparando carpeta de fotografías...', 'info');
+                const zip = new JSZip();
+                const folderName = `CrediCampo_${(client.idCliente || 'Cliente').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+                const folder = zip.folder(folderName);
+                for (const [name, dataUrl] of photoEntries) {
+                    if (dataUrl.startsWith('data:image/jpeg;base64,')) {
+                        const base64 = dataUrl.split(',')[1];
+                        if (base64) folder.file(name, base64, { base64: true });
+                    } else if (dataUrl.startsWith('data:image/svg+xml')) {
+                        const svgName = name.replace(/\.jpg$/i, '.svg');
+                        const isBase64 = dataUrl.includes(';base64,');
+                        if (isBase64) {
+                            folder.file(svgName, dataUrl.split(',')[1], { base64: true });
+                        } else {
+                            const rawSvg = decodeURIComponent(dataUrl.split(',')[1] || '');
+                            folder.file(svgName, rawSvg);
+                        }
+                    } else {
+                        const parts = dataUrl.split(',');
+                        if (parts[1]) {
+                            folder.file(name, parts[1], { base64: dataUrl.includes(';base64,') });
+                        }
+                    }
+                }
+                const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 5 } });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a'); a.href = url; a.download = `${folderName}_Fotos.zip`; document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 60000);
+                showToast('ZIP descargado correctamente.', 'success');
+            } catch (error) { console.error(error); showToast('No se pudo crear el ZIP de fotos', 'error'); }
+        }
+
+        function openImageModal(src, caption) {
+            document.getElementById('modal-img').src = src;
+            document.getElementById('modal-caption').textContent = caption;
+            document.getElementById('image-modal').classList.remove('hidden');
+        }
+
+        function closeImageModal() {
+            document.getElementById('image-modal').classList.add('hidden');
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                closeImageModal();
+            }
+        });
+
+        function exportToExcel() {
+            const clients = getClients();
+            if (!clients.length) {
+                showToast('No hay registros para exportar a Excel', 'warning');
+                return;
+            }
+            if (typeof XLSX === 'undefined') {
+                showToast('No se pudo cargar la librería de Excel. Verifica tu conexión.', 'error');
+                return;
+            }
+
+            try {
+                const rows = clients.map(c => {
+                    const p = c.photos || {};
+                    const multiCount = (c.multiPhotos || []).length;
+                    const totalPhotos = Object.keys(p).length + multiCount;
+
+                    return {
+                        'IDCLIENTE': c.idCliente || '',
+                        'ESTADO_VERIFICACION': isClientComplete(c) ? 'COMPLETO' : 'INCOMPLETO',
+                        'FECHA_REGISTRO': c.updatedAt || '',
+                        'GPS_DOMICILIO_LAT': c.gpsHome ? c.gpsHome.lat : '',
+                        'GPS_DOMICILIO_LNG': c.gpsHome ? c.gpsHome.lng : '',
+                        'GPS_DOMICILIO_PRECISION_M': c.gpsHome ? c.gpsHome.accuracy : '',
+                        'GOOGLE_MAPS_DOMICILIO': c.gpsHome ? `https://www.google.com/maps?q=${c.gpsHome.lat},${c.gpsHome.lng}` : 'SIN CAPTURA',
+                        'GPS_COBRANZA_LAT': c.gpsBusiness ? c.gpsBusiness.lat : '',
+                        'GPS_COBRANZA_LNG': c.gpsBusiness ? c.gpsBusiness.lng : '',
+                        'GPS_COBRANZA_PRECISION_M': c.gpsBusiness ? c.gpsBusiness.accuracy : '',
+                        'GOOGLE_MAPS_COBRANZA': c.gpsBusiness ? `https://www.google.com/maps?q=${c.gpsBusiness.lat},${c.gpsBusiness.lng}` : 'SIN CAPTURA',
+                        'CAMBIOS_UBICACION_REGISTRADOS': (c.gpsHistory || []).length,
+                        'TOTAL_FOTOS': totalPhotos,
+                        'FOTO_ROSTRO': p.selfie ? 'SI' : 'NO',
+                        'FOTO_DNI_FRONTAL': p.dni_front ? 'SI' : 'NO',
+                        'FOTO_DNI_POSTERIOR': p.dni_back ? 'SI' : 'NO',
+                        'FOTO_FACHADA_CASA': p.house_facade ? 'SI' : 'NO',
+                        'FOTO_SUMINISTRO': p.house_meter ? 'SI' : 'NO',
+                        'FOTO_RECIBO_SERVICIO': p.utility_bill ? 'SI' : 'NO',
+                        'FOTO_FACHADA_LOCAL': p.business_facade ? 'SI' : 'NO',
+                        'FOTOS_INTERIOR_MERCADERIA': multiCount
+                    };
+                });
+
+                const worksheet = XLSX.utils.json_to_sheet(rows);
+                worksheet['!cols'] = [
+                    { wch: 18 }, { wch: 20 }, { wch: 22 },
+                    { wch: 18 }, { wch: 18 }, { wch: 24 }, { wch: 45 },
+                    { wch: 18 }, { wch: 18 }, { wch: 24 }, { wch: 45 },
+                    { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 18 },
+                    { wch: 18 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 24 }
+                ];
+
+                const workbook = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(workbook, worksheet, 'Verificaciones_Campo');
+
+                const fileName = `Verificaciones_GPS_${new Date().toISOString().slice(0, 10)}.xlsx`;
+                XLSX.writeFile(workbook, fileName);
+                showToast('Archivo Excel descargado correctamente', 'success');
+            } catch (error) {
+                console.error('Error exportando Excel:', error);
+                showToast('Ocurrió un error al generar el archivo Excel', 'error');
+            }
+        }
+
+        function createPlaceholderSVG(title, bgHex) {
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="450" viewBox="0 0 600 450">
+                <rect width="600" height="450" fill="${bgHex}"/>
+                <text x="50%" y="48%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="26" font-weight="bold">${title}</text>
+                <text x="50%" y="58%" dominant-baseline="middle" text-anchor="middle" fill="#e2e8f0" font-family="sans-serif" font-size="16">Evidencia Verificada en Campo</text>
+            </svg>`;
+            return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        }
+
+        function loadDemoData() {
+            const randomNum = Math.floor(1000 + Math.random() * 9000);
+            const demoClient = {
+                id: 'REG-DEMO-' + Date.now(),
+                idCliente: `CLI-${randomNum}`,
+                photos: {
+                    selfie: createPlaceholderSVG('Rostro del Cliente', '#2563eb'),
+                    dni_front: createPlaceholderSVG('DNI - Cara Frontal', '#1d4ed8'),
+                    dni_back: createPlaceholderSVG('DNI - Cara Posterior', '#1e40af'),
+                    house_facade: createPlaceholderSVG('Fachada de Domicilio', '#4f46e5'),
+                    house_meter: createPlaceholderSVG('Suministro N° 849201', '#4338ca'),
+                    utility_bill: createPlaceholderSVG('Recibo de Luz SEAL', '#3730a3'),
+                    business_facade: createPlaceholderSVG('Fachada del Local', '#059669')
+                },
+                multiPhotos: [
+                    createPlaceholderSVG('Interior / Estantes 1', '#047857'),
+                    createPlaceholderSVG('Mercadería / Stock 2', '#065f46')
+                ],
+                gpsHome: { lat: -16.39889, lng: -71.53500, accuracy: 8 },
+                gpsBusiness: { lat: -16.40125, lng: -71.53690, accuracy: 6 },
+                updatedAt: new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+            };
+
+            const clients = getClients();
+            clients.unshift(demoClient);
+            saveClientsToStorage(clients);
+            renderDashboard();
+            showToast(`Ejemplo ${demoClient.idCliente} cargado`, 'success');
+        }
+    </script>
+</body>
+
+</html>
