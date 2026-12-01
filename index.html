@@ -648,8 +648,12 @@
             business: null
         };
         let currentDetailClientId = null;
+        let clientsCache = null;
+        const DB_NAME = 'credicampo_storage';
+        const DB_STORE = 'expedientes';
 
-        document.addEventListener('DOMContentLoaded', () => {
+        document.addEventListener('DOMContentLoaded', async () => {
+            await initializeClientStorage();
             renderPhotoCaptureCards();
             renderDashboard();
             lucide.createIcons();
@@ -715,11 +719,12 @@
         }
 
         function getClients() {
+            if (Array.isArray(clientsCache)) return clientsCache;
             try {
                 const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
                 return Array.isArray(raw) ? raw : [];
             } catch (e) {
-                console.error('Error leyendo LocalStorage:', e);
+                console.error('Error leyendo almacenamiento:', e);
                 return [];
             }
         }
@@ -733,28 +738,93 @@
                 .replaceAll("'", '&#039;');
         }
 
-        function saveClientsToStorage(clients) {
-            try {
-                const serialized = JSON.stringify(clients);
-                if (serialized.length > 4_500_000) {
-                    showToast('Memoria insuficiente: elimina expedientes antiguos o reduce las fotos adicionales antes de guardar.', 'error');
-                    return false;
+        function openClientDatabase() {
+            return new Promise((resolve, reject) => {
+                if (!('indexedDB' in window)) {
+                    reject(new Error('IndexedDB no disponible'));
+                    return;
                 }
-                localStorage.setItem(STORAGE_KEY, serialized);
+                const request = indexedDB.open(DB_NAME, 1);
+                request.onupgradeneeded = () => {
+                    const db = request.result;
+                    if (!db.objectStoreNames.contains(DB_STORE)) {
+                        db.createObjectStore(DB_STORE, { keyPath: 'id' });
+                    }
+                };
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error || new Error('No se pudo abrir el almacenamiento'));
+            });
+        }
+
+        function readClientsFromDatabase(db) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(DB_STORE, 'readonly');
+                const request = transaction.objectStore(DB_STORE).getAll();
+                request.onsuccess = () => resolve(request.result || []);
+                request.onerror = () => reject(request.error || new Error('No se pudo leer el almacenamiento'));
+            });
+        }
+
+        async function initializeClientStorage() {
+            try {
+                const db = await openClientDatabase();
+                let clients = await readClientsFromDatabase(db);
+
+                if (clients.length === 0) {
+                    try {
+                        const legacy = JSON.parse(localStorage.getItem(STORAGE_KEY));
+                        if (Array.isArray(legacy) && legacy.length > 0) {
+                            clients = legacy;
+                            await replaceClientsInDatabase(db, clients);
+                            localStorage.removeItem(STORAGE_KEY);
+                        }
+                    } catch (e) {
+                        console.warn('No se pudo migrar almacenamiento anterior:', e);
+                    }
+                }
+
+                clientsCache = Array.isArray(clients)
+                    ? clients.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
+                    : [];
+                db.close();
+            } catch (error) {
+                console.warn('IndexedDB no disponible, usando almacenamiento compatible:', error);
+                clientsCache = getClients();
+            }
+        }
+
+        function replaceClientsInDatabase(db, clients) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(DB_STORE, 'readwrite');
+                const store = transaction.objectStore(DB_STORE);
+                store.clear();
+                clients.forEach(client => store.put(client));
+                transaction.oncomplete = () => resolve(true);
+                transaction.onerror = () => reject(transaction.error || new Error('No se pudo guardar'));
+                transaction.onabort = () => reject(transaction.error || new Error('Guardado cancelado'));
+            });
+        }
+
+        async function saveClientsToStorage(clients) {
+            try {
+                const db = await openClientDatabase();
+                await replaceClientsInDatabase(db, clients);
+                db.close();
+                clientsCache = [...clients];
+                try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
                 return true;
-            } catch (e) {
-                const isQuotaError = e && (
-                    e.name === 'QuotaExceededError' ||
-                    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-                    e.code === 22 ||
-                    e.code === 1014
-                );
-                showToast(
-                    isQuotaError
-                        ? 'Memoria insuficiente del navegador. Elimina expedientes antiguos o cambia fotos grandes por nuevas.'
-                        : 'No se pudo guardar. Libera espacio en el teléfono e intenta nuevamente.',
-                    'error'
-                );
+            } catch (error) {
+                console.error('Error guardando expedientes:', error);
+                try {
+                    const serialized = JSON.stringify(clients);
+                    if (serialized.length <= 4_500_000) {
+                        localStorage.setItem(STORAGE_KEY, serialized);
+                        clientsCache = [...clients];
+                        showToast('Guardado temporalmente. Exporta los expedientes para conservar una copia externa.', 'warning');
+                        return true;
+                    }
+                } catch (_) {}
+                showToast('Memoria insuficiente del navegador. Cierra otras aplicaciones, libera espacio del teléfono y elimina expedientes antiguos.', 'error');
                 return false;
             }
         }
@@ -768,7 +838,7 @@
             return hasBasic && hasAllPhotos && hasMulti && hasGPS;
         }
 
-        function compressImage(file, maxWidth = 640, quality = 0.48) {
+        function compressImage(file, maxWidth = 480, quality = 0.42) {
             return new Promise((resolve, reject) => {
                 if (!file || file.size === 0) {
                     reject(new Error('La fotografía está vacía'));
@@ -986,7 +1056,7 @@
             lucide.createIcons();
 
             navigator.geolocation.getCurrentPosition(
-                (position) => {
+                async (position) => {
                     setGPSHelperMessage('');
                     const coords = {
                         lat: Number(position.coords.latitude.toFixed(6)),
@@ -1230,7 +1300,7 @@
             switchView('register');
         }
 
-        function saveClient(event) {
+        async function saveClient(event) {
             event.preventDefault();
 
             const idClienteVal = document.getElementById('field-idcliente').value.trim().toUpperCase();
@@ -1262,17 +1332,17 @@
                 clients.unshift(clientObj);
             }
 
-            if (saveClientsToStorage(clients)) {
+            if (await saveClientsToStorage(clients)) {
                 showToast(`Expediente ${idClienteVal} actualizado correctamente`, 'success');
                 renderDashboard();
                 switchView('dashboard');
             }
         }
 
-        function deleteClient(id, event) {
+        async function deleteClient(id, event) {
             event.stopPropagation();
             const clients = getClients().filter(c => c.id !== id);
-            if (saveClientsToStorage(clients)) {
+            if (await saveClientsToStorage(clients)) {
                 renderDashboard();
                 showToast('Registro eliminado', 'info');
             }
@@ -1490,7 +1560,7 @@
                 clients[idx].photos[photoKey] = compressed;
                 clients[idx].updatedAt = new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-                if (saveClientsToStorage(clients)) {
+                if (await saveClientsToStorage(clients)) {
                     renderDashboard();
                     openClientDetail(clientId);
                     showToast(`Foto actualizada para ${clients[idx].idCliente}`, 'success');
@@ -1561,7 +1631,7 @@
             lucide.createIcons();
 
             navigator.geolocation.getCurrentPosition(
-                (position) => {
+                async (position) => {
                     const clients = getClients();
                     const idx = clients.findIndex(c => c.id === clientId);
                     if (idx === -1) return;
@@ -1589,7 +1659,7 @@
                     }
 
                     clients[idx].updatedAt = new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-                    if (saveClientsToStorage(clients)) {
+                    if (await saveClientsToStorage(clients)) {
                         renderDashboard();
                         openClientDetail(clientId);
                         showToast(`Ubicación actualizada para ${clients[idx].idCliente} (±${newCoords.accuracy}m)`, 'success');
@@ -1740,7 +1810,7 @@
             return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
         }
 
-        function loadDemoData() {
+        async function loadDemoData() {
             const randomNum = Math.floor(1000 + Math.random() * 9000);
             const demoClient = {
                 id: 'REG-DEMO-' + Date.now(),
@@ -1765,9 +1835,10 @@
 
             const clients = getClients();
             clients.unshift(demoClient);
-            saveClientsToStorage(clients);
-            renderDashboard();
-            showToast(`Ejemplo ${demoClient.idCliente} cargado`, 'success');
+            if (await saveClientsToStorage(clients)) {
+                renderDashboard();
+                showToast(`Ejemplo ${demoClient.idCliente} cargado`, 'success');
+            }
         }
     </script>
 </body>
