@@ -335,16 +335,28 @@
                         </div>
                     </div>
 
-                    <div>
-                        <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">IDCLIENTE
-                            *</label>
+                    <div class="space-y-3">
+                        <div>
+                            <label for="field-client-name" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Nombre completo del cliente *</label>
+                            <input type="text" id="field-client-name" required autocomplete="name" autocapitalize="words"
+                                oninput="handleIdClienteInput()" placeholder="Ej. Juan Pérez"
+                                class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
+                            <p class="mt-1 text-[11px] text-slate-500">Las primeras 3 letras forman el prefijo del IDCLIENTE.</p>
+                        </div>
+                        <div>
+                        <label for="field-idcliente" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">ID de origen *</label>
                         <div class="relative">
                             <i data-lucide="hash"
                                 class="w-5 h-5 text-blue-600 absolute left-4 top-1/2 -translate-y-1/2"></i>
-                            <input type="text" id="field-idcliente" list="idcliente-datalist" autocapitalize="characters"
+                            <input type="text" id="field-idcliente" autocapitalize="characters"
                                 autocomplete="off" spellcheck="false" enterkeyhint="done"
-                                oninput="handleIdClienteInput()" required placeholder="Ej. CLI-2026-0084"
+                                oninput="handleIdClienteInput()" required placeholder="Ingresa el ID completo"
                                 class="w-full pl-12 pr-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl text-lg font-mono font-bold uppercase tracking-wide text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
+                        </div>
+                        <div class="mt-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5">
+                            <p class="text-[11px] font-bold uppercase tracking-wide text-blue-800">IDCLIENTE generado</p>
+                            <p id="generated-idcliente" class="mt-0.5 font-mono text-lg font-extrabold text-blue-900" aria-live="polite">Nombre-AAAA-12345</p>
+                            <p class="mt-0.5 text-[11px] text-blue-800">3 letras del nombre - año actual - últimos 5 caracteres del ID</p>
                         </div>
                         <div id="existing-client-banner"
                             class="hidden mt-2.5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
@@ -353,6 +365,7 @@
                                 <span>Expediente vinculado automáticamente al <strong>IDCLIENTE</strong>. Cambia solo la
                                     ubicación o foto que necesites y guarda.</span>
                             </div>
+                        </div>
                         </div>
                     </div>
                 </div>
@@ -409,6 +422,7 @@
                                     <i data-lucide="camera" class="w-5 h-5"></i>
                                     <span>Agregar Fotos</span>
                                     <input type="file" accept="image/*" capture="environment" multiple class="hidden"
+                                        onclick="persistFormDraft()"
                                         onchange="handleMultiPhotoUpload(event)">
                                 </label>
                             </div>
@@ -583,6 +597,7 @@
                         </div>
                         <h1 class="text-2xl sm:text-3xl font-mono font-extrabold text-slate-900 mt-2"
                             id="detail-idcliente">IDCLIENTE</h1>
+                        <p id="detail-client-name" class="hidden text-sm font-semibold text-slate-700"></p>
                         <p class="text-sm text-slate-500">Expediente de Evidencia Fotográfica y Geolocalización GPS</p>
                     </div>
                     <div class="sm:text-right text-xs text-slate-500 space-y-1">
@@ -674,6 +689,12 @@
         ];
 
         const STORAGE_KEY = 'credicampo_clients_v1';
+        const DRAFT_STORE = 'borradores';
+        let photoUrls = new WeakMap();
+        const activePhotoUrls = new Set();
+        let draftSaveTimer = null;
+        let hasRestorableDraft = false;
+        let pendingUpload = null;
 
         let currentFormState = {
             photos: {},
@@ -694,10 +715,22 @@
 
         document.addEventListener('DOMContentLoaded', async () => {
             await initializeClientStorage();
+            await restoreFormDraft();
             renderPhotoCaptureCards();
             renderDashboard();
+            if (hasRestorableDraft) {
+                renderGPSUI('home', currentFormState.gpsHome);
+                renderGPSUI('business', currentFormState.gpsBusiness);
+                switchView('register');
+            }
+            if (pendingUpload) await resumePendingUpload();
             lucide.createIcons();
         });
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') persistFormDraft();
+        });
+        window.addEventListener('pagehide', persistFormDraft);
 
         function showToast(message, type = 'info') {
             const container = document.getElementById('toast-container');
@@ -761,6 +794,7 @@
 
             window.scrollTo({ top: 0, behavior: 'smooth' });
             lucide.createIcons();
+            cleanupUnusedPhotoUrls();
         }
 
         function getClients() {
@@ -789,11 +823,14 @@
                     reject(new Error('IndexedDB no disponible'));
                     return;
                 }
-                const request = indexedDB.open(DB_NAME, 1);
+                const request = indexedDB.open(DB_NAME, 2);
                 request.onupgradeneeded = () => {
                     const db = request.result;
                     if (!db.objectStoreNames.contains(DB_STORE)) {
                         db.createObjectStore(DB_STORE, { keyPath: 'id' });
+                    }
+                    if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+                        db.createObjectStore(DRAFT_STORE, { keyPath: 'id' });
                     }
                 };
                 request.onsuccess = () => resolve(request.result);
@@ -811,30 +848,59 @@
         }
 
         async function initializeClientStorage() {
+            let db;
             try {
-                const db = await openClientDatabase();
+                db = await openClientDatabase();
                 let clients = await readClientsFromDatabase(db);
+                let needsPhotoMigration = false;
+                let migratedLocalStorage = false;
 
                 if (clients.length === 0) {
                     try {
                         const legacy = JSON.parse(localStorage.getItem(STORAGE_KEY));
                         if (Array.isArray(legacy) && legacy.length > 0) {
                             clients = legacy;
-                            await replaceClientsInDatabase(db, clients);
-                            localStorage.removeItem(STORAGE_KEY);
+                            needsPhotoMigration = true;
+                            migratedLocalStorage = true;
                         }
                     } catch (e) {
                         console.warn('No se pudo migrar almacenamiento anterior:', e);
                     }
                 }
 
+                for (const client of clients) {
+                    for (const photo of Object.keys(client.photos || {})) {
+                        if (typeof client.photos[photo] === 'string') {
+                            const blob = imageDataUrlToBlob(client.photos[photo]);
+                            if (blob) {
+                                client.photos[photo] = blob;
+                                needsPhotoMigration = true;
+                            }
+                        }
+                    }
+                    for (let i = 0; i < (client.multiPhotos || []).length; i++) {
+                        if (typeof client.multiPhotos[i] === 'string') {
+                            const blob = imageDataUrlToBlob(client.multiPhotos[i]);
+                            if (blob) {
+                                client.multiPhotos[i] = blob;
+                                needsPhotoMigration = true;
+                            }
+                        }
+                    }
+                }
+
+                if (needsPhotoMigration) {
+                    await replaceClientsInDatabase(db, clients);
+                    if (migratedLocalStorage) localStorage.removeItem(STORAGE_KEY);
+                }
                 clientsCache = Array.isArray(clients)
                     ? clients.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
                     : [];
-                db.close();
             } catch (error) {
                 console.warn('IndexedDB no disponible, usando almacenamiento compatible:', error);
                 clientsCache = getClients();
+            } finally {
+                if (db) db.close();
             }
         }
 
@@ -851,16 +917,20 @@
         }
 
         async function saveClientsToStorage(clients) {
+            let db;
             try {
-                const db = await openClientDatabase();
+                db = await openClientDatabase();
                 await replaceClientsInDatabase(db, clients);
-                db.close();
                 clientsCache = [...clients];
                 try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
                 return true;
             } catch (error) {
                 console.error('Error guardando expedientes:', error);
                 try {
+                    if (clients.some(client => Object.values(client.photos || {}).some(photo => photo instanceof Blob) ||
+                        (client.multiPhotos || []).some(photo => photo instanceof Blob))) {
+                        throw new Error('Las fotografías requieren almacenamiento IndexedDB');
+                    }
                     const serialized = JSON.stringify(clients);
                     if (serialized.length <= 4_500_000) {
                         localStorage.setItem(STORAGE_KEY, serialized);
@@ -871,6 +941,147 @@
                 } catch (_) {}
                 showToast('Memoria insuficiente del navegador. Cierra otras aplicaciones, libera espacio del teléfono y elimina expedientes antiguos.', 'error');
                 return false;
+            } finally {
+                if (db) db.close();
+            }
+        }
+
+        function imageDataUrlToBlob(dataUrl) {
+            if (!/^data:image\/(?:jpeg|png|webp);base64,/.test(dataUrl)) return null;
+            try {
+                const [header, encoded] = dataUrl.split(',', 2);
+                const mime = header.match(/^data:(.*?);base64$/)[1];
+                const binary = atob(encoded);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                return new Blob([bytes], { type: mime });
+            } catch (error) {
+                console.warn('No se pudo convertir una foto antigua:', error);
+                return null;
+            }
+        }
+
+        function imageSource(photo) {
+            if (typeof photo === 'string') return photo;
+            if (!(photo instanceof Blob)) return '';
+            let url = photoUrls.get(photo);
+            if (!url) {
+                url = URL.createObjectURL(photo);
+                photoUrls.set(photo, url);
+                activePhotoUrls.add(url);
+            }
+            return url;
+        }
+
+        function cleanupUnusedPhotoUrls() {
+            const used = new Set(
+                Array.from(document.images)
+                    .map(image => image.src)
+                    .filter(src => src.startsWith('blob:'))
+            );
+            for (const url of activePhotoUrls) {
+                if (!used.has(url)) {
+                    URL.revokeObjectURL(url);
+                    activePhotoUrls.delete(url);
+                }
+            }
+        }
+
+        function readDraftFromDatabase(db) {
+            return new Promise((resolve, reject) => {
+                const request = db.transaction(DRAFT_STORE, 'readonly').objectStore(DRAFT_STORE).get('active');
+                request.onsuccess = () => resolve(request.result || null);
+                request.onerror = () => reject(request.error || new Error('No se pudo leer el borrador'));
+            });
+        }
+
+        async function persistFormDraft() {
+            if (draftSaveTimer) {
+                clearTimeout(draftSaveTimer);
+                draftSaveTimer = null;
+            }
+            if (!document.getElementById('client-form') ||
+                document.getElementById('view-register').classList.contains('hidden')) return;
+
+            let db;
+            try {
+                db = await openClientDatabase();
+                const transaction = db.transaction(DRAFT_STORE, 'readwrite');
+                transaction.objectStore(DRAFT_STORE).put({
+                    id: 'active',
+                    clientName: document.getElementById('field-client-name').value,
+                    idSource: document.getElementById('field-idcliente').value,
+                    internalId: document.getElementById('record-internal-id').value,
+                    formState: currentFormState,
+                    pendingUpload,
+                    view: 'register',
+                    savedAt: Date.now()
+                });
+                await new Promise((resolve, reject) => {
+                    transaction.oncomplete = resolve;
+                    transaction.onerror = () => reject(transaction.error || new Error('No se pudo guardar el borrador'));
+                    transaction.onabort = () => reject(transaction.error || new Error('Guardado del borrador cancelado'));
+                });
+            } catch (error) {
+                console.warn('No se pudo persistir el borrador:', error);
+            } finally {
+                if (db) db.close();
+            }
+        }
+
+        function scheduleDraftSave() {
+            if (draftSaveTimer) clearTimeout(draftSaveTimer);
+            draftSaveTimer = setTimeout(persistFormDraft, 250);
+        }
+
+        async function restoreFormDraft() {
+            let db;
+            try {
+                db = await openClientDatabase();
+                const draft = await readDraftFromDatabase(db);
+                if (!draft) return;
+
+                document.getElementById('field-client-name').value = draft.clientName || '';
+                document.getElementById('field-idcliente').value = draft.idSource || '';
+                document.getElementById('record-internal-id').value = draft.internalId || '';
+                currentFormState = {
+                    photos: { ...((draft.formState && draft.formState.photos) || {}) },
+                    multiPhotos: [...((draft.formState && draft.formState.multiPhotos) || [])],
+                    gpsHome: draft.formState && draft.formState.gpsHome ? { ...draft.formState.gpsHome } : null,
+                    gpsBusiness: draft.formState && draft.formState.gpsBusiness ? { ...draft.formState.gpsBusiness } : null,
+                    gpsHistory: [...((draft.formState && draft.formState.gpsHistory) || [])]
+                };
+                pendingUpload = draft.pendingUpload || null;
+                const generatedCode = generateClientCode();
+                document.getElementById('generated-idcliente').textContent = generatedCode || 'Completa nombre e ID de origen';
+                if (draft.internalId) document.getElementById('form-title').textContent = 'Continuar expediente';
+                hasRestorableDraft = draft.view === 'register';
+            } catch (error) {
+                console.warn('No se pudo restaurar el borrador:', error);
+            } finally {
+                if (db) db.close();
+            }
+        }
+
+        async function clearFormDraft() {
+            if (draftSaveTimer) {
+                clearTimeout(draftSaveTimer);
+                draftSaveTimer = null;
+            }
+            let db;
+            try {
+                db = await openClientDatabase();
+                const transaction = db.transaction(DRAFT_STORE, 'readwrite');
+                transaction.objectStore(DRAFT_STORE).delete('active');
+                await new Promise((resolve, reject) => {
+                    transaction.oncomplete = resolve;
+                    transaction.onerror = () => reject(transaction.error || new Error('No se pudo borrar el borrador'));
+                });
+                pendingUpload = null;
+            } catch (error) {
+                console.warn('No se pudo borrar el borrador:', error);
+            } finally {
+                if (db) db.close();
             }
         }
 
@@ -883,56 +1094,67 @@
             return hasBasic && hasAllPhotos && hasMulti && hasGPS;
         }
 
-        function compressImage(file, maxWidth = 480, quality = 0.42) {
-            return new Promise((resolve, reject) => {
-                if (!file || file.size === 0) {
-                    reject(new Error('La fotografía está vacía'));
-                    return;
+        async function compressImage(file, maxDimension = 1080, quality = 0.8) {
+            if (!file || file.size === 0) throw new Error('La fotografía está vacía');
+
+            let bitmap = null;
+            let image = null;
+            let sourceUrl = null;
+            const canvas = document.createElement('canvas');
+
+            try {
+                let source;
+                if (typeof createImageBitmap === 'function') {
+                    try {
+                        bitmap = await createImageBitmap(file, {
+                            resizeWidth: maxDimension,
+                            resizeQuality: 'high'
+                        });
+                    } catch (error) {
+                        console.warn('Se usará el decodificador alternativo de imágenes:', error);
+                    }
                 }
 
-                const reader = new FileReader();
-                reader.readAsDataURL(file);
-                reader.onload = (event) => {
-                    const img = new Image();
-                    img.src = event.target.result;
-                    img.onload = () => {
-                        const canvas = document.createElement('canvas');
-                        let width = img.width;
-                        let height = img.height;
+                if (bitmap) {
+                    source = bitmap;
+                } else {
+                    sourceUrl = URL.createObjectURL(file);
+                    image = new Image();
+                    await new Promise((resolve, reject) => {
+                        image.onload = resolve;
+                        image.onerror = () => reject(new Error('No se pudo leer la fotografía'));
+                        image.src = sourceUrl;
+                    });
+                    source = image;
+                }
 
-                        if (width > maxWidth || height > maxWidth) {
-                            const scale = Math.min(maxWidth / width, maxWidth / height);
-                            width = Math.max(1, Math.round(width * scale));
-                            height = Math.max(1, Math.round(height * scale));
-                        }
+                const scale = Math.min(1, maxDimension / Math.max(source.width, source.height));
+                const width = Math.max(1, Math.round(source.width * scale));
+                const height = Math.max(1, Math.round(source.height * scale));
+                canvas.width = width;
+                canvas.height = height;
 
-                        if (width > maxWidth) {
-                            height = Math.round((height * maxWidth) / width);
-                            width = maxWidth;
-                        }
+                const context = canvas.getContext('2d');
+                if (!context) throw new Error('No se pudo inicializar el procesador de imágenes');
+                context.imageSmoothingEnabled = true;
+                context.imageSmoothingQuality = 'high';
+                context.drawImage(source, 0, 0, width, height);
 
-                        canvas.width = width;
-                        canvas.height = height;
-                        const ctx = canvas.getContext('2d');
-                        if (!ctx) {
-                            canvas.width = 1;
-                            canvas.height = 1;
-                            reject(new Error('No se pudo inicializar el procesador de imágenes'));
-                            return;
-                        }
-                        ctx.imageSmoothingEnabled = true;
-                        ctx.imageSmoothingQuality = 'high';
-                        ctx.drawImage(img, 0, 0, width, height);
-
-                        const result = canvas.toDataURL('image/jpeg', quality);
-                        canvas.width = 1;
-                        canvas.height = 1;
-                        resolve(result);
-                    };
-                    img.onerror = (err) => reject(err);
-                };
-                reader.onerror = (err) => reject(err);
-            });
+                const compressedBlob = await new Promise((resolve, reject) => {
+                    canvas.toBlob(
+                        blob => blob ? resolve(blob) : reject(new Error('No se pudo comprimir la fotografía')),
+                        'image/jpeg',
+                        quality
+                    );
+                });
+                return compressedBlob;
+            } finally {
+                if (bitmap) bitmap.close();
+                canvas.width = 1;
+                canvas.height = 1;
+                if (image) image.src = '';
+                if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+            }
         }
 
         function renderPhotoCaptureCards() {
@@ -946,6 +1168,7 @@
 
             SINGLE_PHOTO_FIELDS.forEach(field => {
                 const photoData = currentFormState.photos[field.key];
+                const photoSrc = imageSource(photoData);
                 const container = groups[field.group];
 
                 const card = document.createElement('div');
@@ -955,7 +1178,7 @@
                 if (photoData) {
                     card.innerHTML = `
                         <div class="relative aspect-[4/3] bg-slate-900 group">
-                            <img src="${photoData}" alt="${field.label}" onclick="openImageModal('${photoData}', '${field.label}')" class="w-full h-full object-cover cursor-pointer">
+                            <img src="${photoSrc}" alt="${field.label}" onclick="openImageModal('${photoSrc}', '${field.label}')" class="w-full h-full object-cover cursor-pointer">
                             <span class="absolute top-2 left-2 bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow flex items-center gap-1">
                                 <i data-lucide="check" class="w-3 h-3"></i> Capturada
                             </span>
@@ -967,7 +1190,7 @@
                             <label class="cursor-pointer shrink-0 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition min-h-[48px]">
                                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
                                 <span>Retomar</span>
-                                <input type="file" accept="image/*" capture="${field.capture}" class="hidden" onchange="handleSinglePhotoUpload(event, '${field.key}')">
+                                <input type="file" accept="image/*" capture="${field.capture}" class="hidden" onclick="persistFormDraft()" onchange="handleSinglePhotoUpload(event, '${field.key}')">
                             </label>
                         </div>
                     `;
@@ -980,7 +1203,7 @@
                             <span class="text-xs font-bold text-slate-800 leading-snug">${field.label}</span>
                             <span class="text-[11px] text-slate-400 mt-0.5">${field.sub}</span>
                             <span class="mt-3 text-[11px] font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-full">Tocar para cámara</span>
-                            <input type="file" accept="image/*" capture="${field.capture}" class="hidden" onchange="handleSinglePhotoUpload(event, '${field.key}')">
+                            <input type="file" accept="image/*" capture="${field.capture}" class="hidden" onclick="persistFormDraft()" onchange="handleSinglePhotoUpload(event, '${field.key}')">
                         </label>
                     `;
                 }
@@ -990,6 +1213,7 @@
 
             renderMultiPhotoPreview();
             updateFormProgressBadge();
+            cleanupUnusedPhotoUrls();
             lucide.createIcons();
         }
 
@@ -998,11 +1222,7 @@
             if (!file) return;
 
             try {
-                showToast('Optimizando fotografía...', 'info');
-                const compressed = await compressImage(file);
-                currentFormState.photos[key] = compressed;
-                renderPhotoCaptureCards();
-                showToast('Foto guardada y comprimida', 'success');
+                await processSinglePhotoFile(file, key);
             } catch (err) {
                 console.error(err);
                 showToast(
@@ -1013,6 +1233,24 @@
                 );
             }
             event.target.value = '';
+        }
+
+        async function processSinglePhotoFile(file, key) {
+            pendingUpload = { kind: 'single', key, file };
+            await persistFormDraft();
+            try {
+                showToast('Optimizando fotografía...', 'info');
+                const compressed = await compressImage(file);
+                currentFormState.photos[key] = compressed;
+                pendingUpload = null;
+                await persistFormDraft();
+                renderPhotoCaptureCards();
+                showToast('Foto guardada y comprimida', 'success');
+            } catch (err) {
+                pendingUpload = null;
+                await persistFormDraft();
+                throw err;
+            }
         }
 
         async function handleMultiPhotoUpload(event) {
@@ -1030,9 +1268,7 @@
                 const selectedFiles = files.slice(0, availableSlots);
                 showToast(`Procesando ${selectedFiles.length} foto(s)...`, 'info');
                 for (const file of selectedFiles) {
-                    const compressed = await compressImage(file);
-                    currentFormState.multiPhotos.push(compressed);
-                    await new Promise(resolve => setTimeout(resolve, 20));
+                    await processMultiPhotoFile(file);
                 }
                 renderMultiPhotoPreview();
                 updateFormProgressBadge();
@@ -1044,10 +1280,44 @@
             event.target.value = '';
         }
 
+        async function processMultiPhotoFile(file) {
+            pendingUpload = { kind: 'multi', file };
+            await persistFormDraft();
+            try {
+                const compressed = await compressImage(file);
+                currentFormState.multiPhotos.push(compressed);
+                pendingUpload = null;
+                await persistFormDraft();
+            } catch (error) {
+                pendingUpload = null;
+                await persistFormDraft();
+                throw error;
+            }
+        }
+
+        async function resumePendingUpload() {
+            const upload = pendingUpload;
+            if (!upload || !upload.file) return;
+            try {
+                if (upload.kind === 'single' && upload.key) {
+                    await processSinglePhotoFile(upload.file, upload.key);
+                } else if (upload.kind === 'multi') {
+                    await processMultiPhotoFile(upload.file);
+                    renderMultiPhotoPreview();
+                    updateFormProgressBadge();
+                }
+                showToast('Se recuperó y procesó la foto pendiente.', 'success');
+            } catch (error) {
+                console.error('No se pudo recuperar la foto pendiente:', error);
+                showToast('No se pudo recuperar la foto pendiente. Retómala con la cámara.', 'error');
+            }
+        }
+
         function removeMultiPhoto(index) {
             currentFormState.multiPhotos.splice(index, 1);
             renderMultiPhotoPreview();
             updateFormProgressBadge();
+            scheduleDraftSave();
         }
 
         function renderMultiPhotoPreview() {
@@ -1057,8 +1327,9 @@
             currentFormState.multiPhotos.forEach((src, idx) => {
                 const item = document.createElement('div');
                 item.className = 'relative aspect-square rounded-xl overflow-hidden border border-slate-300 bg-slate-900';
+                const photoSrc = imageSource(src);
                 item.innerHTML = `
-                    <img src="${src}" onclick="openImageModal('${src}', 'Interior / Mercadería #${idx + 1}')" class="w-full h-full object-cover cursor-pointer">
+                    <img src="${photoSrc}" onclick="openImageModal('${photoSrc}', 'Interior / Mercadería #${idx + 1}')" class="w-full h-full object-cover cursor-pointer">
                     <button type="button" onclick="removeMultiPhoto(${idx})" class="absolute top-1.5 right-1.5 bg-rose-600 text-white p-1.5 rounded-lg shadow hover:bg-rose-700">
                         <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                     </button>
@@ -1132,6 +1403,7 @@
 
                     renderGPSUI(target, coords);
                     updateFormProgressBadge();
+                    scheduleDraftSave();
                     btn.disabled = false;
                     btn.innerHTML = `<i data-lucide="refresh-cw" class="w-5 h-5"></i><span>Actualizar ubicación GPS</span>`;
                     lucide.createIcons();
@@ -1220,7 +1492,7 @@
             const badge = document.getElementById('form-progress-badge');
             if (!badge) return;
 
-            const idVal = document.getElementById('field-idcliente').value.trim();
+            const idVal = generateClientCode();
             const tempClient = {
                 idCliente: idVal,
                 photos: currentFormState.photos,
@@ -1240,14 +1512,40 @@
             }
         }
 
+        function normalizeIdPart(value) {
+            return String(value || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-zA-Z0-9]/g, '')
+                .toUpperCase();
+        }
+
+        function generateClientCode() {
+            const internalId = document.getElementById('record-internal-id').value;
+            const editingClient = getClients().find(client => client.id === internalId);
+            const clientName = document.getElementById('field-client-name').value;
+            const sourceId = normalizeIdPart(document.getElementById('field-idcliente').value);
+            if (editingClient &&
+                normalizeIdPart(editingClient.nombreCliente || '') === normalizeIdPart(clientName) &&
+                normalizeIdPart(editingClient.codigoOrigen || editingClient.idCliente || '') === sourceId) {
+                return editingClient.idCliente;
+            }
+
+            const namePart = normalizeIdPart(clientName).slice(0, 3);
+            if (namePart.length < 3 || sourceId.length < 5) return '';
+            return `${namePart}-${new Date().getFullYear()}-${sourceId.slice(-5)}`;
+        }
+
         function handleIdClienteInput() {
-            const val = document.getElementById('field-idcliente').value.trim().toUpperCase();
+            const val = generateClientCode();
             const internalId = document.getElementById('record-internal-id').value;
             const banner = document.getElementById('existing-client-banner');
+            document.getElementById('generated-idcliente').textContent = val || 'Completa nombre e ID de origen';
 
             if (!val) {
                 banner.classList.add('hidden');
                 updateFormProgressBadge();
+                scheduleDraftSave();
                 return;
             }
 
@@ -1262,6 +1560,7 @@
                     gpsBusiness: existing.gpsBusiness ? { ...existing.gpsBusiness } : null,
                     gpsHistory: [...(existing.gpsHistory || [])]
                 };
+                document.getElementById('field-client-name').value = existing.nombreCliente || document.getElementById('field-client-name').value;
                 renderPhotoCaptureCards();
                 renderGPSUI('home', currentFormState.gpsHome);
                 renderGPSUI('business', currentFormState.gpsBusiness);
@@ -1274,6 +1573,7 @@
             }
 
             updateFormProgressBadge();
+            scheduleDraftSave();
         }
 
         function openQuickUpdateByIdCliente() {
@@ -1294,12 +1594,15 @@
                 input.value = '';
                 prepareNewRegistration();
                 document.getElementById('field-idcliente').value = code;
-                updateFormProgressBadge();
-                showToast(`Nuevo expediente iniciado para ${code}`, 'info');
+                handleIdClienteInput();
+                document.getElementById('field-client-name').focus();
+                showToast('ID no encontrado. Completa el nombre del cliente para generar el IDCLIENTE.', 'info');
             }
         }
 
         function prepareNewRegistration() {
+            hasRestorableDraft = false;
+            clearFormDraft();
             document.getElementById('client-form').reset();
             document.getElementById('record-internal-id').value = '';
             document.getElementById('form-title').textContent = 'Nuevo Registro de Campo';
@@ -1317,6 +1620,7 @@
             renderPhotoCaptureCards();
             renderGPSUI('home', null);
             renderGPSUI('business', null);
+            document.getElementById('generated-idcliente').textContent = 'Nombre-AAAA-12345';
             switchView('register');
         }
 
@@ -1327,7 +1631,9 @@
 
             document.getElementById('record-internal-id').value = client.id;
             document.getElementById('form-title').textContent = `Actualizar: ${client.idCliente}`;
-            document.getElementById('field-idcliente').value = client.idCliente || '';
+            document.getElementById('field-client-name').value = client.nombreCliente || '';
+            document.getElementById('field-idcliente').value = client.codigoOrigen || client.idCliente || '';
+            document.getElementById('generated-idcliente').textContent = generateClientCode() || client.idCliente || 'Completa nombre e ID de origen';
             document.getElementById('existing-client-banner').classList.add('hidden');
             setGPSHelperMessage('');
 
@@ -1342,15 +1648,25 @@
             renderPhotoCaptureCards();
             renderGPSUI('home', currentFormState.gpsHome);
             renderGPSUI('business', currentFormState.gpsBusiness);
+            hasRestorableDraft = true;
+            persistFormDraft();
             switchView('register');
         }
 
         async function saveClient(event) {
             event.preventDefault();
 
-            const idClienteVal = document.getElementById('field-idcliente').value.trim().toUpperCase();
+            const clientName = document.getElementById('field-client-name').value.trim();
+            const sourceId = document.getElementById('field-idcliente').value.trim().toUpperCase();
+            const idClienteVal = generateClientCode();
             if (!idClienteVal) {
-                showToast('Ingresa un IDCLIENTE válido', 'warning');
+                if (normalizeIdPart(clientName).length < 3) {
+                    showToast('Ingresa un nombre con al menos 3 letras para generar el IDCLIENTE.', 'warning');
+                    document.getElementById('field-client-name').focus();
+                } else {
+                    showToast('Ingresa un ID de origen con al menos 5 caracteres.', 'warning');
+                    document.getElementById('field-idcliente').focus();
+                }
                 return;
             }
 
@@ -1361,6 +1677,8 @@
             const clientObj = {
                 id,
                 idCliente: idClienteVal,
+                nombreCliente: clientName,
+                codigoOrigen: sourceId,
                 photos: currentFormState.photos,
                 multiPhotos: currentFormState.multiPhotos,
                 gpsHome: currentFormState.gpsHome,
@@ -1378,6 +1696,8 @@
             }
 
             if (await saveClientsToStorage(clients)) {
+                hasRestorableDraft = false;
+                await clearFormDraft();
                 showToast(`Expediente ${idClienteVal} actualizado correctamente`, 'success');
                 renderDashboard();
                 switchView('dashboard');
@@ -1419,7 +1739,8 @@
 
             const filtered = clients.filter(c => {
                 const code = (c.idCliente || '').toLowerCase();
-                const matchesSearch = code.includes(search);
+                const name = (c.nombreCliente || '').toLowerCase();
+                const matchesSearch = code.includes(search) || name.includes(search);
                 const complete = isClientComplete(c);
                 if (filter === 'complete') return matchesSearch && complete;
                 if (filter === 'incomplete') return matchesSearch && !complete;
@@ -1449,6 +1770,7 @@
                 const complete = isClientComplete(client);
                 const photoCount = Object.keys(client.photos || {}).length + (client.multiPhotos ? client.multiPhotos.length : 0);
                 const avatar = (client.photos && client.photos.selfie) || null;
+                const avatarSrc = imageSource(avatar);
 
                 const card = document.createElement('div');
                 card.onclick = () => openClientDetail(client.id);
@@ -1457,7 +1779,7 @@
                 card.innerHTML = `
                     <div class="flex items-start gap-3.5">
                         ${avatar
-                        ? `<img src="${avatar}" class="w-14 h-14 rounded-2xl object-cover border border-slate-200 shrink-0">`
+                        ? `<img src="${avatarSrc}" class="w-14 h-14 rounded-2xl object-cover border border-slate-200 shrink-0">`
                         : `<div class="w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center shrink-0"><i data-lucide="user" class="w-7 h-7"></i></div>`
                     }
                         <div class="min-w-0 flex-1">
@@ -1470,6 +1792,7 @@
                                 </button>
                             </div>
                             <h3 class="font-mono font-extrabold text-slate-900 text-lg truncate mt-1">${escapeHtml(client.idCliente)}</h3>
+                            ${client.nombreCliente ? `<p class="text-xs text-slate-600 truncate">${escapeHtml(client.nombreCliente)}</p>` : ''}
                             <p class="text-xs text-slate-400">Actualizado: ${client.updatedAt || 'Hoy'}</p>
                         </div>
                     </div>
@@ -1488,6 +1811,7 @@
             });
 
             lucide.createIcons();
+            cleanupUnusedPhotoUrls();
         }
 
         function openClientDetail(id) {
@@ -1501,6 +1825,9 @@
             badge.className = `text-xs font-bold px-2.5 py-1 rounded-full ${complete ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`;
 
             document.getElementById('detail-idcliente').textContent = client.idCliente;
+            const nameElement = document.getElementById('detail-client-name');
+            nameElement.textContent = client.nombreCliente || '';
+            nameElement.classList.toggle('hidden', !client.nombreCliente);
             document.getElementById('detail-idcliente-sub').textContent = client.idCliente;
             document.getElementById('detail-date').textContent = client.updatedAt || '--';
 
@@ -1542,6 +1869,7 @@
 
                 let cardsHTML = fields.map(f => {
                     const img = client.photos && client.photos[f.key];
+                    const imgSrc = imageSource(img);
                     if (!img) {
                         return `
                             <div class="border border-dashed border-slate-300 rounded-2xl p-4 flex flex-col items-center justify-center text-center bg-slate-50 h-48">
@@ -1549,20 +1877,20 @@
                                 <p class="text-xs font-bold text-slate-500">${f.label}</p>
                                 <label class="mt-2 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg transition no-print">
                                     + Subir Foto
-                                    <input type="file" accept="image/*" capture="${f.capture}" class="hidden" onchange="quickUpdateClientPhoto('${client.id}', '${f.key}', event)">
+                                    <input type="file" accept="image/*" capture="${f.capture}" class="hidden" onclick="persistFormDraft()" onchange="quickUpdateClientPhoto('${client.id}', '${f.key}', event)">
                                 </label>
                             </div>
                         `;
                     }
                     return `
                         <div class="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 flex flex-col">
-                            <img src="${img}" onclick="openImageModal('${img}', '${f.label}')" class="w-full h-40 object-cover cursor-pointer">
+                            <img src="${imgSrc}" onclick="openImageModal('${imgSrc}', '${f.label}')" class="w-full h-40 object-cover cursor-pointer">
                             <div class="p-2.5 bg-white border-t border-slate-100 flex items-center justify-between gap-1.5">
                                 <p class="text-xs font-bold text-slate-800 truncate">${f.label}</p>
                                 <label title="Cambiar esta fotografía" class="cursor-pointer shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 transition no-print">
                                     <i data-lucide="refresh-cw" class="w-3 h-3 text-blue-600"></i>
                                     <span>Cambiar</span>
-                                    <input type="file" accept="image/*" capture="${f.capture}" class="hidden" onchange="quickUpdateClientPhoto('${client.id}', '${f.key}', event)">
+                                    <input type="file" accept="image/*" capture="${f.capture}" class="hidden" onclick="persistFormDraft()" onchange="quickUpdateClientPhoto('${client.id}', '${f.key}', event)">
                                 </label>
                             </div>
                         </div>
@@ -1570,14 +1898,17 @@
                 }).join('');
 
                 if (cat.id === 'business' && client.multiPhotos && client.multiPhotos.length > 0) {
-                    cardsHTML += client.multiPhotos.map((src, i) => `
-                        <div class="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 flex flex-col">
-                            <img src="${src}" onclick="openImageModal('${src}', 'Interior / Mercadería #${i + 1}')" class="w-full h-44 object-cover cursor-pointer">
-                            <div class="p-2.5 bg-white border-t border-slate-100">
-                                <p class="text-xs font-bold text-slate-800">Interior / Mercadería #${i + 1}</p>
+                    cardsHTML += client.multiPhotos.map((src, i) => {
+                        const photoSrc = imageSource(src);
+                        return `
+                            <div class="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 flex flex-col">
+                                <img src="${photoSrc}" onclick="openImageModal('${photoSrc}', 'Interior / Mercadería #${i + 1}')" class="w-full h-44 object-cover cursor-pointer">
+                                <div class="p-2.5 bg-white border-t border-slate-100">
+                                    <p class="text-xs font-bold text-slate-800">Interior / Mercadería #${i + 1}</p>
+                                </div>
                             </div>
-                        </div>
-                    `).join('');
+                        `;
+                    }).join('');
                 }
 
                 section.innerHTML = `
@@ -1588,6 +1919,7 @@
             });
 
             switchView('detail');
+            cleanupUnusedPhotoUrls();
         }
 
         async function quickUpdateClientPhoto(clientId, photoKey, event) {
@@ -1739,23 +2071,25 @@
                 const zip = new JSZip();
                 const folderName = `CrediCampo_${(client.idCliente || 'Cliente').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
                 const folder = zip.folder(folderName);
-                for (const [name, dataUrl] of photoEntries) {
-                    if (dataUrl.startsWith('data:image/jpeg;base64,')) {
-                        const base64 = dataUrl.split(',')[1];
+                for (const [name, photo] of photoEntries) {
+                    if (photo instanceof Blob) {
+                        folder.file(name, photo);
+                    } else if (typeof photo === 'string' && photo.startsWith('data:image/jpeg;base64,')) {
+                        const base64 = photo.split(',')[1];
                         if (base64) folder.file(name, base64, { base64: true });
-                    } else if (dataUrl.startsWith('data:image/svg+xml')) {
+                    } else if (typeof photo === 'string' && photo.startsWith('data:image/svg+xml')) {
                         const svgName = name.replace(/\.jpg$/i, '.svg');
-                        const isBase64 = dataUrl.includes(';base64,');
+                        const isBase64 = photo.includes(';base64,');
                         if (isBase64) {
-                            folder.file(svgName, dataUrl.split(',')[1], { base64: true });
+                            folder.file(svgName, photo.split(',')[1], { base64: true });
                         } else {
-                            const rawSvg = decodeURIComponent(dataUrl.split(',')[1] || '');
+                            const rawSvg = decodeURIComponent(photo.split(',')[1] || '');
                             folder.file(svgName, rawSvg);
                         }
-                    } else {
-                        const parts = dataUrl.split(',');
+                    } else if (typeof photo === 'string') {
+                        const parts = photo.split(',');
                         if (parts[1]) {
-                            folder.file(name, parts[1], { base64: dataUrl.includes(';base64,') });
+                            folder.file(name, parts[1], { base64: photo.includes(';base64,') });
                         }
                     }
                 }
@@ -1768,13 +2102,15 @@
         }
 
         function openImageModal(src, caption) {
-            document.getElementById('modal-img').src = src;
+            document.getElementById('modal-img').src = imageSource(src);
             document.getElementById('modal-caption').textContent = caption;
             document.getElementById('image-modal').classList.remove('hidden');
         }
 
         function closeImageModal() {
             document.getElementById('image-modal').classList.add('hidden');
+            document.getElementById('modal-img').removeAttribute('src');
+            cleanupUnusedPhotoUrls();
         }
 
         document.addEventListener('keydown', (e) => {
@@ -1802,6 +2138,7 @@
 
                     return {
                         'IDCLIENTE': c.idCliente || '',
+                        'NOMBRE_CLIENTE': c.nombreCliente || '',
                         'ESTADO_VERIFICACION': isClientComplete(c) ? 'COMPLETO' : 'INCOMPLETO',
                         'FECHA_REGISTRO': c.updatedAt || '',
                         'GPS_DOMICILIO_LAT': c.gpsHome ? c.gpsHome.lat : '',
@@ -1827,7 +2164,7 @@
 
                 const worksheet = XLSX.utils.json_to_sheet(rows);
                 worksheet['!cols'] = [
-                    { wch: 18 }, { wch: 20 }, { wch: 22 },
+                    { wch: 18 }, { wch: 28 }, { wch: 20 }, { wch: 22 },
                     { wch: 18 }, { wch: 18 }, { wch: 24 }, { wch: 45 },
                     { wch: 18 }, { wch: 18 }, { wch: 24 }, { wch: 45 },
                     { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 18 },
